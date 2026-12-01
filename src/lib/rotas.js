@@ -60,7 +60,9 @@ export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {
       });
       data = await res.json().catch(() => null);
       if (!res.ok) {
-        const err = new Error(data?.error?.message || `Google Maps respondeu ${res.status}`);
+        // O "reason" (ex.: BILLING_DISABLED, API_KEY_SERVICE_BLOCKED) diz o motivo de verdade.
+        const reasons = (data?.error?.details || []).map((d) => d?.reason).filter(Boolean);
+        const err = new Error([data?.error?.message || `Google Maps respondeu ${res.status}`, data?.error?.status, ...reasons].filter(Boolean).join(' | '));
         err.status = res.status;
         throw err;
       }
@@ -124,7 +126,7 @@ export function explainMapsError(err) {
   const raw = msg.slice(0, 300);
   if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(msg))
     return { motivo: 'chave_invalida', texto: 'A chave do Google Maps (GOOGLE_MAPS_API_KEY no Render) está errada ou foi apagada.', raw };
-  if (/billing/i.test(msg))
+  if (/billing/i.test(msg) || /BILLING_DISABLED/.test(msg))
     return { motivo: 'faturamento', texto: 'O faturamento (billing) do projeto no Google Cloud não está ligado. O Google exige um cartão cadastrado, mesmo no uso grátis.', raw };
   if (/has not been used|is disabled|SERVICE_DISABLED|not been enabled|API_NOT_ACTIVATED/i.test(msg))
     return { motivo: 'api_desligada', texto: 'A "Routes API" não está ativada no projeto do Google Cloud da chave.', raw };
