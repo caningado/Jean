@@ -25,3 +25,11 @@ test('rota certa limpa o erro', async () => {
   assert.equal(r.miles, 100);
   assert.equal(rotas.lastError, null);
 });
+
+test('motivo do Google (reason) entra na mensagem', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 403, json: async () => ({ error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED', details: [{ reason: 'BILLING_DISABLED' }] } }) });
+  const rotas = createRouter({ apiKey: 'x', fetchImpl });
+  await routeMiles({ rotas, log: () => {} }, 'A street 1', 'B street 2');
+  assert.equal(rotas.lastError.motivo, 'faturamento');
+  assert.match(rotas.lastError.raw, /PERMISSION_DENIED/);
+});
