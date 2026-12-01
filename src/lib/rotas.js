@@ -42,9 +42,11 @@ export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {
     return { address: text };
   }
 
-  async function compute(from, to, avoidTolls) {
+  async function compute(from, to, avoidTolls, { plain = false } = {}) {
     const body = { origin: from, destination: to, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE', units: 'IMPERIAL' };
-    if (avoidTolls) body.routeModifiers = { avoidTolls: true };
+    if (plain) {
+      /* rota simples: sem valor do pedágio */
+    } else if (avoidTolls) body.routeModifiers = { avoidTolls: true };
     else body.extraComputations = ['TOLLS'];
     let data;
     try {
@@ -62,7 +64,7 @@ export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {
       if (!res.ok) {
         // O "reason" (ex.: BILLING_DISABLED, API_KEY_SERVICE_BLOCKED) diz o motivo de verdade.
         const reasons = (data?.error?.details || []).map((d) => d?.reason).filter(Boolean);
-        const err = new Error([data?.error?.message || `Google Maps respondeu ${res.status}`, data?.error?.status, ...reasons].filter(Boolean).join(' | '));
+        const err = new Error([data?.error?.message || `Google Maps respondeu ${res.status}`, data?.error?.status, ...reasons, `chave termina em ${String(apiKey).slice(-4)}`].filter(Boolean).join(' | '));
         err.status = res.status;
         throw err;
       }
@@ -91,7 +93,20 @@ export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {
     if (cache.has(key)) return cache.get(key);
     const [from, to] = await Promise.all([waypoint(origin), waypoint(destination)]);
     if (!from || !to) return null;
-    const main = await compute(from, to, false);
+    let main;
+    try {
+      main = await compute(from, to, false);
+    } catch (err) {
+      // Sem permissão para o valor do pedágio (faixa mais cara da Routes API): tenta a rota simples.
+      if (err.status !== 403) throw err;
+      try {
+        main = await compute(from, to, true, { plain: true });
+      } catch (err2) {
+        err2.message += ' (também sem pedágio)';
+        throw err2;
+      }
+      if (main) main = { ...main, has_tolls: false, toll_cents: null };
+    }
     let result = main;
     if (main?.has_tolls) {
       // Só pede a rota sem pedágio quando a normal tem pedágio (economiza cálculos).

@@ -33,3 +33,19 @@ test('motivo do Google (reason) entra na mensagem', async () => {
   assert.equal(rotas.lastError.motivo, 'faturamento');
   assert.match(rotas.lastError.raw, /PERMISSION_DENIED/);
 });
+
+test('sem permissão para pedágio: calcula a rota simples', async () => {
+  const bodies = [];
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    bodies.push(body);
+    if (body.extraComputations) return { ok: false, status: 403, json: async () => ({ error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } }) };
+    return { ok: true, status: 200, json: async () => ({ routes: [{ distanceMeters: 160934, duration: '5400s' }] }) };
+  };
+  const rotas = createRouter({ apiKey: 'abcd1234', fetchImpl });
+  const r = await routeMiles({ rotas, log: () => {} }, 'A street 1', 'B street 2');
+  assert.equal(r.miles, 100);
+  assert.equal(r.has_tolls, false);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].routeModifiers, undefined);
+});
