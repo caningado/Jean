@@ -101,7 +101,7 @@ export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {
     return result;
   }
 
-  return { route };
+  return { route, lastError: null };
 }
 
 const tempo = (min) => (!min ? '' : min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}`);
@@ -118,13 +118,36 @@ export function routeLines(r, bold = '') {
   return lines;
 }
 
+// Erro do Google em português simples, com o que o dono precisa fazer.
+export function explainMapsError(err) {
+  const msg = String(err?.message || '');
+  const raw = msg.slice(0, 300);
+  if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(msg))
+    return { motivo: 'chave_invalida', texto: 'A chave do Google Maps (GOOGLE_MAPS_API_KEY no Render) está errada ou foi apagada.', raw };
+  if (/billing/i.test(msg))
+    return { motivo: 'faturamento', texto: 'O faturamento (billing) do projeto no Google Cloud não está ligado. O Google exige um cartão cadastrado, mesmo no uso grátis.', raw };
+  if (/has not been used|is disabled|SERVICE_DISABLED|not been enabled|API_NOT_ACTIVATED/i.test(msg))
+    return { motivo: 'api_desligada', texto: 'A "Routes API" não está ativada no projeto do Google Cloud da chave.', raw };
+  if (/not authorized to use this API|API_KEY_SERVICE_BLOCKED|referer|restricted|blocked|IP address/i.test(msg))
+    return { motivo: 'restricao', texto: 'A chave do Google Maps tem uma restrição que bloqueia o sistema (restrição de site/IP ou de API sem a "Routes API" na lista).', raw };
+  if (/quota|RESOURCE_EXHAUSTED|rate limit/i.test(msg) || err?.status === 429)
+    return { motivo: 'cota', texto: 'Acabou a cota de cálculos do Google Maps (limite diário da chave).', raw };
+  if (/timeout|aborted|fetch failed|ENOTFOUND|ECONN/i.test(msg))
+    return { motivo: 'rede', texto: 'O Google Maps não respondeu a tempo. Tente de novo.', raw };
+  return { motivo: 'outro', texto: `O Google Maps deu erro: ${raw}`, raw };
+}
+
 // Calcula sem quebrar nada: qualquer erro vira null (e fica no log).
+// O último erro do Google fica em ctx.rotas.lastError, para mostrar ao dono o motivo.
 export async function routeMiles(ctx, pickup, dropoff) {
   if (!ctx.rotas || !pickup || !dropoff) return null;
   try {
-    return await ctx.rotas.route(pickup, dropoff);
+    const r = await ctx.rotas.route(pickup, dropoff);
+    ctx.rotas.lastError = null;
+    return r;
   } catch (err) {
     ctx.log('Google Maps (milhas):', err.message);
+    ctx.rotas.lastError = err.google ? explainMapsError(err) : { motivo: 'outro', texto: `Erro ao calcular a rota: ${err.message}`, raw: err.message };
     return null;
   }
 }
