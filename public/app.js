@@ -874,7 +874,8 @@ function milesAndPrice(form, out, { editing = false, contactId = null } = {}) {
       route = r.route;
     } else if (askMaps) {
       route = null;
-      if (r.maps) lines.push('📍 O Google Maps não achou a rota: digite as milhas.');
+      if (r.maps_error) lines.push(`📍 ${esc(r.maps_error)} Digite as milhas.`);
+      else if (r.maps) lines.push('📍 O Google Maps não achou a rota: digite as milhas.');
     }
     // Rotas com e sem pedágio, com o tempo de cada uma; toque numa para usar as milhas dela.
     if (route) {

@@ -1254,16 +1254,20 @@ function routes(api, ctx) {
     const q = req.query;
     let miles = Number(q.miles) > 0 ? Math.round(Number(q.miles) * 10) / 10 : null;
     let route = null;
+    let mapsError = null;
     const pickup = String(q.pickup || '').trim();
     const dropoff = String(q.dropoff || '').trim();
     if (miles == null && pickup && dropoff) {
       const expand = (v) => savedPlace(ctx, v)?.address || v;
       route = await routeMiles(ctx, expand(pickup), expand(dropoff));
       if (route && route.miles > 0 && route.miles <= 1000) miles = route.miles;
-      else route = null;
+      else {
+        if (!route) mapsError = ctx.rotas?.lastError?.texto || null;
+        route = null;
+      }
     }
     const suggestion = priceSuggestion(ctx, miles, { contactId: Number(q.contact_id) || null, companyId: Number(q.company_id) || null, minutes: route?.minutes ?? null });
-    res.json({ maps: Boolean(ctx.rotas), miles, minutes: route?.minutes ?? null, from_maps: Boolean(route), route, suggestion });
+    res.json({ maps: Boolean(ctx.rotas), miles, minutes: route?.minutes ?? null, from_maps: Boolean(route), route, maps_error: mapsError, suggestion });
   });
 
   // Sugestões de endereço enquanto digita no painel.
