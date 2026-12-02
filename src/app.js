@@ -80,8 +80,8 @@ export function createContext(config) {
     has: (name) => loaded.some((m) => m.name === name),
     // Procura endereços no mapa (null = desligado).
     geo: config.geocoder ? createGeocoder({ state: config.geoEstado }) : null,
-    // Milhas pelo Google Maps (null = sem chave).
-    rotas: createRouter({ apiKey: config.googleMapsKey }),
+    // Milhas pelo Google Maps; se ele falhar, pelo mapa aberto (null = sem chave e sem geocoder).
+    rotas: createRouter({ apiKey: config.googleMapsKey, geocoder: config.geocoder ? createGeocoder({}) : null }),
   };
 
   for (const mod of loaded) migrate(db, mod.name, mod.migrations);

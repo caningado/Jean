@@ -49,3 +49,26 @@ test('sem permissão para pedágio: calcula a rota simples', async () => {
   assert.equal(bodies.length, 2);
   assert.equal(bodies[1].routeModifiers, undefined);
 });
+
+test('Google nega: calcula pelo mapa aberto (OSRM)', async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(String(url));
+    if (String(url).includes('routes.googleapis')) return { ok: false, status: 403, json: async () => ({ error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } }) };
+    return { ok: true, status: 200, json: async () => ({ routes: [{ distance: 136794, duration: 5400 }] }) };
+  };
+  const geocoder = { lookup: async (q) => ({ status: 'ok', matches: [{ label: q, lat: 28.5, lng: -81.4 }] }) };
+  const rotas = createRouter({ apiKey: 'abcd', geocoder, fetchImpl });
+  const r = await routeMiles({ rotas, log: () => {} }, 'Orlando, FL', 'Tampa, FL');
+  assert.equal(r.fonte, 'mapa_aberto');
+  assert.equal(r.miles, 85);
+  assert.equal(r.minutes, 90);
+  assert.ok(urls.some((u) => u.includes('router.project-osrm.org')));
+});
+
+test('sem chave do Google, mas com geocoder: usa o mapa aberto', async () => {
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ routes: [{ distance: 1609.344, duration: 120 }] }) });
+  const geocoder = { lookup: async () => ({ status: 'ok', matches: [{ lat: 1, lng: 2 }] }) };
+  const r = await createRouter({ geocoder, fetchImpl }).route('A street 1', 'B street 2');
+  assert.equal(r.miles, 1);
+});

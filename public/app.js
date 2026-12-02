@@ -883,7 +883,8 @@ function milesAndPrice(form, out, { editing = false, contactId = null } = {}) {
       const cur = Number(form.miles.value);
       const opt = (key, label, x, extra) =>
         `<button type="button" class="rota${cur === x.miles ? ' on' : ''}" data-mi="${x.miles}">${label}: <strong>${x.miles} mi</strong>${x.minutes ? ` · ${t(x.minutes)}` : ''}${extra}</button>`;
-      if (!route.has_tolls) lines.push(`📍 Google Maps: <strong>${route.miles} mi</strong>${route.minutes ? ` · ${t(route.minutes)}` : ''} (sem pedágio no caminho)`);
+      if (route.fonte === 'mapa_aberto') lines.push(`📍 Mapa aberto: <strong>${route.miles} mi</strong>${route.minutes ? ` · ${t(route.minutes)}` : ''} <small>(Google Maps fora; sem valor de pedágio)</small>`);
+      else if (!route.has_tolls) lines.push(`📍 Google Maps: <strong>${route.miles} mi</strong>${route.minutes ? ` · ${t(route.minutes)}` : ''} (sem pedágio no caminho)`);
       else {
         const toll = route.toll_cents != null ? ` · pedágio ~${money(route.toll_cents)}*` : ' · tem pedágio';
         lines.push(`<span class="rotas">${opt('com', '🛣️ Com pedágio', route, toll)}${route.sem_pedagio ? opt('sem', '🚫 Sem pedágio', route.sem_pedagio, '') : ''}</span>`);
