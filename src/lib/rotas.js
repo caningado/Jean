@@ -2,8 +2,6 @@
 // Precisa da chave GOOGLE_MAPS_API_KEY. Sem chave, nada é calculado e as milhas continuam à mão.
 // Cada cálculo pede a rota normal com o valor do pedágio e, se ela tiver pedágio, também a rota sem pedágio.
 // O valor do pedágio que o Google dá é o de CARRO (2 eixos): o guincho com carro em cima pode pagar mais.
-// Reserva: se o Google falhar (ou não houver chave), calcula milhas e tempo pelo mapa aberto
-// (endereço -> coordenadas pelo geocoder do sistema, rota pelo OSRM, grátis e sem chave). Sem valor de pedágio.
 
 import { coordsOf, isMapReference } from './validate.js';
 
@@ -11,10 +9,9 @@ const ROUTES = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 // Link curto (maps.app.goo.gl, Waze) não tem as coordenadas: abre o link para achar.
 const SHORT_LINK = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl|g\.co|waze\.com\/ul)\b/i;
 const METERS_PER_MILE = 1609.344;
-const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
 
-export function createRouter({ apiKey, geocoder = null, fetchImpl = fetch, timeoutMs = 8000 } = {}) {
-  if (!apiKey && !geocoder) return null;
+export function createRouter({ apiKey, fetchImpl = fetch, timeoutMs = 8000 } = {}) {
+  if (!apiKey) return null;
   const cache = new Map();
 
   // Endereço, coordenadas ou link do mapa -> ponto que o Google entende. null = não deu para saber onde é.
@@ -96,54 +93,6 @@ export function createRouter({ apiKey, geocoder = null, fetchImpl = fetch, timeo
     if (cache.has(key)) return cache.get(key);
     const [from, to] = await Promise.all([waypoint(origin), waypoint(destination)]);
     if (!from || !to) return null;
-    let result = null;
-    let googleErr = null;
-    if (apiKey) {
-      try {
-        result = await googleRoute(from, to);
-      } catch (err) {
-        googleErr = err;
-      }
-    }
-    if (!result && geocoder) {
-      const free = await freeRoute(from, to).catch(() => null);
-      if (free) result = { ...free, google_erro: googleErr ? explainMapsError(googleErr).texto : null };
-    }
-    if (!result && googleErr) throw googleErr;
-    if (result) {
-      cache.set(key, result);
-      if (cache.size > 500) cache.delete(cache.keys().next().value);
-    }
-    return result;
-  }
-
-  // Ponto do Google -> [lng, lat] (endereço vira coordenadas pelo geocoder).
-  async function lngLat(point) {
-    const ll = point.location?.latLng;
-    if (ll) return [ll.longitude, ll.latitude];
-    const m = (await geocoder.lookup(point.address, { limit: 1 }))?.matches?.[0];
-    return m && Number.isFinite(m.lat) && Number.isFinite(m.lng) ? [m.lng, m.lat] : null;
-  }
-
-  // Rota pelo mapa aberto (OSRM). Só milhas e tempo: não sabe de pedágio.
-  async function freeRoute(from, to) {
-    const [a, b] = await Promise.all([lngLat(from), lngLat(to)]);
-    if (!a || !b) return null;
-    const res = await fetchImpl(`${OSRM}${a.join(',')};${b.join(',')}?overview=false`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return null;
-    const best = (await res.json())?.routes?.[0];
-    if (!best?.distance) return null;
-    return {
-      miles: Math.round((best.distance / METERS_PER_MILE) * 10) / 10,
-      minutes: Math.round(best.duration / 60) || null,
-      has_tolls: false,
-      toll_cents: null,
-      sem_pedagio: null,
-      fonte: 'mapa_aberto',
-    };
-  }
-
-  async function googleRoute(from, to) {
     let main;
     try {
       main = await compute(from, to, false);
@@ -164,6 +113,8 @@ export function createRouter({ apiKey, geocoder = null, fetchImpl = fetch, timeo
       const free = await compute(from, to, true).catch(() => null);
       result = { ...main, sem_pedagio: free && { miles: free.miles, minutes: free.minutes } };
     } else if (main) result = { ...main, sem_pedagio: null };
+    cache.set(key, result);
+    if (cache.size > 500) cache.delete(cache.keys().next().value);
     return result;
   }
 
@@ -177,7 +128,6 @@ const dolar = (cents) => `$${(cents / 100).toFixed(2)}`;
 export function routeLines(r, bold = '') {
   if (!r) return [];
   const b = (t) => `${bold}${t}${bold}`;
-  if (r.fonte === 'mapa_aberto') return [`📍 Pelo mapa aberto: ${b(`${r.miles} mi`)}${r.minutes ? `, uns ${tempo(r.minutes)}` : ''} (o Google Maps não respondeu, então sem valor de pedágio).`];
   if (!r.has_tolls) return [`📍 Pelo Google Maps: ${b(`${r.miles} mi`)}${r.minutes ? `, uns ${tempo(r.minutes)}` : ''} (sem pedágio no caminho).`];
   const toll = r.toll_cents != null ? `pedágio ~${dolar(r.toll_cents)} (preço de carro)` : 'tem pedágio (valor não informado)';
   const lines = [`📍 Com pedágio: ${b(`${r.miles} mi`)}${r.minutes ? `, uns ${tempo(r.minutes)}` : ''}, ${toll}.`];
