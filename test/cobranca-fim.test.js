@@ -38,9 +38,9 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   assert.ok(mine.every((m) => m.opts?.excecao), 'passa pelo silêncio só como exceção');
   assert.match(mine[0].text, /Serviço #\d+ entregue \(Ana Souza/);
   const text = mine[1].text;
-  assert.match(text, /^Hi Ana! Your vehicle \(Honda Civic\) has been delivered/);
-  assert.match(text, /Service: \$150\.00/);
-  assert.match(text, /Zelle: \(321\) 295-6778/);
+  assert.match(text, /^Olá, Ana! Seu veículo \(Honda Civic\) foi entregue/);
+  assert.match(text, /Valor do serviço: \$150\.00/);
+  assert.match(text, /Zelle:\n\(321\) 295-6778/);
   const link = /https:\/\/towing\.example(\/fotos\/\S+)/.exec(text)[1];
 
   // O link mostra só as 2 fotos do depois, sem login.
@@ -50,10 +50,10 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   // Pagou uma parte: mostra o que falta.
   ctx.db.prepare("INSERT INTO payments (service_id, amount_cents, method, status, created_at) VALUES (?, 5000, 'zelle', 'recebido', '2026-12-03')").run(s.id);
   const parcial = cobrancaText(ctx, ctx.data.services.get(s.id)).text;
-  assert.match(parcial, /Balance due: \$100\.00/);
+  assert.match(parcial, /Falta pagar: \$100\.00/);
   // Pago tudo: sem Zelle.
   ctx.db.prepare("INSERT INTO payments (service_id, amount_cents, method, status, created_at) VALUES (?, 10000, 'zelle', 'recebido', '2026-12-03')").run(s.id);
   const pago = cobrancaText(ctx, ctx.data.services.get(s.id)).text;
-  assert.match(pago, /PAID/);
+  assert.match(pago, /PAGO/);
   assert.doesNotMatch(pago, /Zelle/);
 });

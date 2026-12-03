@@ -1,12 +1,9 @@
 // Texto de cobrança pronto ao fim do serviço (pedido do dono 03/12):
-// fotos do depois (link), cliente, valor e o Zelle para receber. Em inglês, para o cliente.
+// fotos do depois (link), cliente, valor e o Zelle para receber. Em português (dono 03/12).
 // Quando o serviço é marcado como Entregue, o Jay manda esse texto SÓ para o dono no WhatsApp,
 // mesmo com o Jay em silêncio (exceção, como a do VIN). O dono encaminha ao cliente.
 // COBRANCA_WHATSAPP=off desliga o envio automático (o Claude continua gerando o texto).
 import { formatMoney, formatPhone } from '../../lib/util.js';
-
-// Zelle da Towing VIP LLC (invoice que o dono mandou em 15/10).
-const VIP_ZELLE = { zelle: '(689) 250-2723', zelleName: 'Towing VIP LLC' };
 
 function vehicleName(service) {
   let info = service.vin_info;
@@ -21,10 +18,8 @@ function vehicleName(service) {
   return fromVin || service.vehicle || '';
 }
 
-// Zelle da empresa do motorista do serviço (J&J usa os dados da invoice; VIP o dela).
-function zelleFor(ctx, service) {
-  const firm = service.driver_id ? ctx.db.prepare('SELECT firm FROM users WHERE id = ?').get(service.driver_id)?.firm : null;
-  if (firm === 'vip') return VIP_ZELLE;
+// Sempre o Zelle do dono (dados da invoice da J&J), mesmo em serviço da VIP (dono 03/12).
+function zelleFor(ctx) {
   const c = ctx.api.invoice?.getCompany?.() || {};
   const zelle = c.zelle || ctx.config.zelle?.contact || '';
   return zelle ? { zelle, zelleName: c.zelleName || ctx.config.zelle?.name || c.name || '' } : null;
@@ -41,22 +36,22 @@ export function cobrancaText(ctx, service) {
   const price = service.price_cents || 0;
   const b = ctx.api.pagamentos ? ctx.api.pagamentos.balance(service) : { received_cents: 0, to_receive_cents: 0, open_cents: price };
   const due = b.open_cents;
-  const z = zelleFor(ctx, service);
+  const z = zelleFor(ctx);
 
-  const lines = [`Hi${first ? ` ${first}` : ''}! Your vehicle${vehicle ? ` (${vehicle})` : ''} has been delivered. ✅`];
-  if (link) lines.push('', `Photos after delivery:`, link);
+  const lines = [`Olá${first ? `, ${first}` : ''}! Seu veículo${vehicle ? ` (${vehicle})` : ''} foi entregue. ✅`];
+  if (link) lines.push('', 'Fotos da entrega:', link);
   if (price > 0) {
     lines.push('');
     if (due === 0 && b.to_receive_cents === 0) {
-      lines.push(`Service: ${formatMoney(price)} – PAID. Thank you!`);
+      lines.push(`Valor do serviço: ${formatMoney(price)} – PAGO. Obrigado!`);
     } else if (b.received_cents > 0) {
-      lines.push(`Service: ${formatMoney(price)}`, `Paid: ${formatMoney(b.received_cents)}`, `Balance due: ${formatMoney(due)}`);
+      lines.push(`Valor do serviço: ${formatMoney(price)}`, `Já pago: ${formatMoney(b.received_cents)}`, `Falta pagar: ${formatMoney(due)}`);
     } else {
-      lines.push(`Service: ${formatMoney(price)}`);
+      lines.push(`Valor do serviço: ${formatMoney(price)}`);
     }
-    if (due > 0 && z) lines.push('', `Zelle: ${z.zelle}`, `Name: ${z.zelleName}`);
+    if (due > 0 && z) lines.push('', 'Pagamento pelo Zelle:', `${z.zelle}`, `Nome: ${z.zelleName}`);
   }
-  lines.push('', 'Thank you for your business!');
+  lines.push('', 'Obrigado pela preferência!');
   return { text: lines.join('\n'), afterCount, link, due_cents: due, price_cents: price };
 }
 

@@ -431,7 +431,7 @@ export function registerTools(server, ctx, user) {
       {
         title: 'Texto de cobrança pronto',
         description:
-          'Monta o texto pronto (em inglês) para o dono mandar ao cliente quando o serviço termina: link das fotos do depois, o carro, o valor (e quanto falta, se pagou uma parte) e o Zelle para receber. Mostre o texto exatamente como veio, para ele copiar. Não manda nada para ninguém.',
+          'Monta o texto pronto (em português) para o dono mandar ao cliente quando o serviço termina: link das fotos do depois, o carro, o valor (e quanto falta, se pagou uma parte) e o Zelle para receber. Mostre o texto exatamente como veio, para ele copiar. Não manda nada para ninguém.',
         inputSchema: { numero: z.number().int().describe('Número do serviço (#)') },
         annotations: read,
       },

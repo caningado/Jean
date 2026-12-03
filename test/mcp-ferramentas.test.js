@@ -305,7 +305,7 @@ test('mcp caixa de entrada: só a foto escolhida vai para o serviço e para o mo
   // Texto de cobrança: foto da caixa não conta como foto do depois.
   const cob = (await call('texto_cobranca', { numero: id })).text;
   assert.match(cob, /Ainda sem fotos do depois/);
-  assert.match(cob, /Your vehicle/);
+  assert.match(cob, /Seu veículo/);
   assert.ok(driver);
 });
 
