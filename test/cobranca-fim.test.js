@@ -15,6 +15,8 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   const ctx = makeContext({ JAY_WHATSAPP: '' });
   const sent = [];
   ctx.send = async (to, text, opts) => (sent.push({ to, text, opts }), true);
+  const imgs = [];
+  ctx.sendImageLink = async (to, link, caption, opts) => (imgs.push({ to, link, caption, opts }), true);
   const server = createApp(ctx).listen(0);
   await new Promise((r) => server.once('listening', r));
   t.after(() => server.close());
@@ -41,10 +43,16 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   assert.match(text, /^Olá, Ana! Seu veículo \(Honda Civic\) foi entregue/);
   assert.match(text, /Valor do serviço: \$150\.00/);
   assert.match(text, /Zelle:\n\(321\) 295-6778/);
-  const link = /https:\/\/towing\.example(\/fotos\/\S+)/.exec(text)[1];
+  assert.doesNotMatch(text, /\/fotos\//, 'fotos foram como imagem, sem link no texto');
 
-  // O link mostra só as 2 fotos do depois, sem login.
-  const page = await (await fetch(base + link)).text();
+  // As 2 fotos do depois foram como imagem, pelo link público, com legenda.
+  assert.equal(imgs.length, 2);
+  assert.ok(imgs.every((m) => m.to === OWNER_PHONE && m.opts?.excecao));
+  assert.match(imgs[0].caption, /^Serviço #\d+ – foto 1 de 2$/);
+  const foto = new URL(imgs[1].link).pathname;
+  assert.match(foto, /^\/fotos\/.+\/2\.jpg$/);
+  assert.equal((await fetch(base + foto)).status, 200);
+  const page = await (await fetch(base + foto.replace(/\/2\.jpg$/, ''))).text();
   assert.match(page, /Vehicle photos \(2\)/);
 
   // Pagou uma parte: mostra o que falta.
