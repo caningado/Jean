@@ -10,6 +10,7 @@ import { routeLines } from '../../lib/rotas.js';
 import { zonedMidnight } from '../planilha/index.js';
 import { applyAction } from '../voz/index.js';
 import { imageForClaude } from '../../lib/imagem.js';
+import { cobrancaText, cobrancaHeader } from '../fotos/cobranca.js';
 
 export const SOURCE = 'claude';
 
@@ -419,6 +420,27 @@ export function registerTools(server, ctx, user) {
         const rest = list.length - pular - page.length;
         content.push({ type: 'text', text: `Serviço #${s.id}: mostrando ${page.length} de ${list.length} foto(s).${rest > 0 ? ` Para ver as outras ${rest}, chame de novo com pular = ${pular + page.length}.` : ''}` });
         return { content };
+      })
+    );
+  }
+
+  // 3c. Texto de cobrança pronto (fotos do depois, cliente, valor e Zelle), para o dono encaminhar ao cliente.
+  if (ctx.api.fotos) {
+    server.registerTool(
+      'texto_cobranca',
+      {
+        title: 'Texto de cobrança pronto',
+        description:
+          'Monta o texto pronto (em português) para o dono mandar ao cliente quando o serviço termina: link das fotos do depois, o carro, o valor (e quanto falta, se pagou uma parte) e o Zelle para receber. Mostre o texto exatamente como veio, para ele copiar. Não manda nada para ninguém.',
+        inputSchema: { numero: z.number().int().describe('Número do serviço (#)') },
+        annotations: read,
+      },
+      safe(ctx, async ({ numero }) => {
+        const s = getService(ctx, numero);
+        const info = cobrancaText(ctx, s);
+        logAction(ctx, user, s.id, 'texto_cobranca', {});
+        const nota = s.status === 'concluido' ? '' : `\n(Atenção: o serviço #${s.id} ainda não foi entregue.)`;
+        return ok(`${cobrancaHeader(ctx, s, info).replace(/^🏁 Serviço #\d+ entregue/, `Serviço #${s.id}`)}${nota}\n\n${info.text}`);
       })
     );
   }

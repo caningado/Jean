@@ -8,6 +8,7 @@ import { FlowError } from '../../core/bot.js';
 import { simplify, nowIso, HttpError } from '../../lib/util.js';
 import { readVinBarcode } from '../../lib/barcode.js';
 import { coordsOf } from '../../lib/validate.js';
+import { afterDone } from './cobranca.js';
 import { readPhotoMeta, takenToIso, stampPhoto, stampDate, coordsText } from '../../lib/carimbo.js';
 
 const KINDS = { antes: 'antes', depois: 'depois', vin: 'vin', outro: 'outro' };
@@ -154,6 +155,11 @@ function publicBase(ctx) {
 }
 // Fotos do link, na ordem marcada, só as que ainda existem e são daquele serviço.
 function sharedPhotos(ctx, share) {
+  // Link "0": todas as fotos do DEPOIS do serviço, na hora em que o cliente abre (texto de cobrança).
+  // Assim, foto tirada depois de marcar Entregue também aparece.
+  if (share.ids.length === 1 && share.ids[0] === 0) {
+    return ctx.db.prepare("SELECT * FROM photos WHERE service_id = ? AND kind = 'depois' AND COALESCE(origin, '') <> 'caixa' ORDER BY id").all(share.serviceId);
+  }
   const get = ctx.db.prepare('SELECT * FROM photos WHERE id = ? AND service_id = ?');
   return share.ids.map((id) => get.get(id, share.serviceId)).filter(Boolean);
 }
@@ -537,6 +543,7 @@ function routes(api, ctx) {
 
 export default {
   name: 'fotos',
+  afterDone,
   // Fotos para o .zip da planilha: uma pasta por serviço.
   exportFiles({ ctx, from, to, userId }) {
     const rows = ctx.db
@@ -597,6 +604,11 @@ export default {
       angleLabel: ANGLE_LABEL,
       // Para os testes: espera os carimbos que estão na fila.
       stamped: () => stampQueues.get(ctx) || Promise.resolve(),
+      // Link sem login (60 dias) que mostra as fotos do depois do serviço.
+      afterLink: (serviceId) => {
+        const base = publicBase(ctx);
+        return base ? `${base}/fotos/${shareToken(ctx, serviceId, [0])}` : '';
+      },
     };
   },
   serviceHint: '📷 Fotos: mande *antes* ou *depois* e em seguida as fotos da volta no carro (frente, lateral esquerda, traseira, lateral direita).',

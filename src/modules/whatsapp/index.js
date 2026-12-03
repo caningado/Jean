@@ -53,7 +53,8 @@ export function createWhatsAppClient(config, fetchImpl = fetch, { isTeam = () =>
   return {
     configured: Boolean(token && phoneNumberId),
 
-    // { exceção: true } passa pelo silêncio: só o VIN lido da foto do dono (pedido do dono 18/11).
+    // { exceção: true } passa pelo silêncio: o VIN lido da foto do dono (pedido do dono 18/11)
+    // e o texto de cobrança ao fim do serviço, só para o dono (03/12).
     async sendText(to, body, { excecao = false } = {}) {
       if (!excecao && silent(to, 'texto')) return false;
       // Trava: nunca fala com cliente nem com ninguém de fora da equipe.
@@ -84,6 +85,22 @@ export function createWhatsAppClient(config, fetchImpl = fetch, { isTeam = () =>
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ messaging_product: 'whatsapp', to: normalizePhone(to), type: 'image', image: { id, caption: caption.slice(0, 1000) } }),
+      });
+      if (!res.ok) throw new Error(`WhatsApp respondeu ${res.status}: ${await res.text()}`);
+      return true;
+    },
+
+    // Foto por link público (a Meta baixa a imagem do link), com legenda opcional.
+    // Usada no texto de cobrança ao fim do serviço, só para o dono (exceção ao silêncio, 03/12).
+    async sendImageLink(to, link, caption = '', { excecao = false } = {}) {
+      if (!excecao && silent(to, 'foto')) return false;
+      if (!isTeam(to)) throw new Error(`Bloqueado: ${formatPhone(to)} não é da equipe, o robô não manda mensagem para fora.`);
+      guard(to);
+      const image = caption ? { link, caption: caption.slice(0, 1000) } : { link };
+      const res = await fetchImpl(`${base}/${phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', to: normalizePhone(to), type: 'image', image }),
       });
       if (!res.ok) throw new Error(`WhatsApp respondeu ${res.status}: ${await res.text()}`);
       return true;
@@ -413,8 +430,9 @@ export default {
     ctx.api.whatsapp = { client };
     ctx.whatsappFailures = new Map(); // último erro de entrega da Meta por telefone
     if (client.configured) {
-      ctx.send = (to, text) => client.sendText(to, text);
+      ctx.send = (to, text, opts) => client.sendText(to, text, opts);
       ctx.sendImage = (to, buffer, mime, caption) => client.sendImage(to, buffer, mime, caption);
+      ctx.sendImageLink = (to, link, caption, opts) => client.sendImageLink(to, link, caption, opts);
     } else {
       ctx.log('WhatsApp não configurado (WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID). Use o simulador no painel.');
     }
