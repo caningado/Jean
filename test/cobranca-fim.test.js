@@ -36,19 +36,20 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   await new Promise((r) => setTimeout(r, 50));
 
   const mine = sent.filter((m) => m.to === OWNER_PHONE);
-  assert.equal(mine.length, 2);
+  assert.equal(mine.length, 1, 'só o texto, sem aviso antes');
   assert.ok(mine.every((m) => m.opts?.excecao), 'passa pelo silêncio só como exceção');
-  assert.match(mine[0].text, /Serviço #\d+ entregue \(Ana Souza/);
-  const text = mine[1].text;
-  assert.match(text, /^Olá, Ana! Seu veículo \(Honda Civic\) foi entregue/);
+  assert.doesNotMatch(mine[0].text, /Serviço #/);
+  const text = mine[0].text;
+  assert.match(text, /^Olá, Ana! Seu veículo foi entregue com segurança no destino\.\nAs fotos da entrega estão logo abaixo\./);
   assert.match(text, /Valor do serviço: \$150\.00/);
-  assert.match(text, /Zelle:\n\(321\) 295-6778/);
+  assert.match(text, /Pagamento via Zelle para Towing J&J: \(321\) 295-6778/);
   assert.doesNotMatch(text, /\/fotos\//, 'fotos foram como imagem, sem link no texto');
+  assert.match(text, /Obrigado por escolher a Towing J&J\. Estamos à disposição sempre que precisar\.$/);
 
   // As 2 fotos do depois foram como imagem, pelo link público, com legenda.
   assert.equal(imgs.length, 2);
   assert.ok(imgs.every((m) => m.to === OWNER_PHONE && m.opts?.excecao));
-  assert.match(imgs[0].caption, /^Serviço #\d+ – foto 1 de 2$/);
+  assert.ok(imgs.every((m) => !m.caption), 'fotos sem legenda');
   const foto = new URL(imgs[1].link).pathname;
   assert.match(foto, /^\/fotos\/.+\/2\.jpg$/);
   assert.equal((await fetch(base + foto)).status, 200);
