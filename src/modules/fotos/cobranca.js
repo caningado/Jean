@@ -83,14 +83,14 @@ export function afterDone({ ctx, service }) {
       const fresh = ctx.data.services.get(service.id);
       if (!fresh || fresh.status !== 'concluido') return;
       const info = cobrancaText(ctx, fresh);
-      // Fotos do depois como mensagens de imagem (a Meta baixa pelo mesmo link público), com legenda.
+      // Fotos do depois como mensagens de imagem (a Meta baixa pelo mesmo link público), sem legenda.
+      // Sem aviso antes e sem número do serviço: só as fotos e o texto para o cliente (dono 03/12).
       const fotos = info.link && ctx.sendImageLink ? Array.from({ length: Math.min(info.afterCount, MAX_FOTOS) }, (_, n) => `${info.link}/${n + 1}.jpg`) : [];
       for (const o of owners) {
-        await ctx.send(o.phone, cobrancaHeader(ctx, fresh, info), { excecao: true });
         let foram = 0;
         for (const [n, url] of fotos.entries()) {
           try {
-            await ctx.sendImageLink(o.phone, url, `Serviço #${fresh.id} – foto ${n + 1} de ${fotos.length}`, { excecao: true });
+            await ctx.sendImageLink(o.phone, url, '', { excecao: true });
             foram++;
           } catch (err) {
             ctx.log?.(`Não consegui mandar a foto ${n + 1} do serviço #${fresh.id}`, err);
