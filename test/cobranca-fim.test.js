@@ -40,10 +40,11 @@ test('Entregue: dono recebe o texto de cobrança pronto, mesmo com o Jay em sil�
   assert.ok(mine.every((m) => m.opts?.excecao), 'passa pelo silêncio só como exceção');
   assert.doesNotMatch(mine[0].text, /Serviço #/);
   const text = mine[0].text;
-  assert.match(text, /^Olá, Ana! Seu veículo \(Honda Civic\) foi entregue/);
+  assert.match(text, /^Olá, Ana! Seu veículo foi entregue com segurança no destino\.\nAs fotos da entrega estão logo abaixo\./);
   assert.match(text, /Valor do serviço: \$150\.00/);
-  assert.match(text, /Zelle:\n\(321\) 295-6778/);
+  assert.match(text, /Pagamento via Zelle para Towing J&J: \(321\) 295-6778/);
   assert.doesNotMatch(text, /\/fotos\//, 'fotos foram como imagem, sem link no texto');
+  assert.match(text, /Obrigado por escolher a Towing J&J\. Estamos à disposição sempre que precisar\.$/);
 
   // As 2 fotos do depois foram como imagem, pelo link público, com legenda.
   assert.equal(imgs.length, 2);
