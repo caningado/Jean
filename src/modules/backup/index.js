@@ -9,6 +9,7 @@ import { createZip } from '../../lib/zip.js';
 import { HttpError, nowIso } from '../../lib/util.js';
 import { buildXlsx } from '../../lib/xlsx.js';
 import { collectSheets } from '../planilha/index.js';
+import { diskInfo, diskLow, warnOwner } from '../../lib/disco.js';
 
 const DAY = 86400000;
 // O link do WhatsApp vale por 8 dias; cada semana sai um novo.
@@ -47,7 +48,8 @@ export function backupInfo(ctx) {
   let bytes = 0;
   for (const f of files) bytes += fs.statSync(f.full, { throwIfNoEntry: false })?.size || 0;
   bytes += fs.statSync(ctx.config.dbFile, { throwIfNoEntry: false })?.size || 0;
-  return { files: files.length, bytes, last_download: getSetting(ctx, 'backup_last_download') };
+  const disk = diskInfo(ctx.config.dataDir);
+  return { files: files.length, bytes, last_download: getSetting(ctx, 'backup_last_download'), disk, disk_low: diskLow(disk) };
 }
 
 const README = `BACKUP DO SISTEMA DO GUINCHO
@@ -198,4 +200,8 @@ export default {
   routes,
   publicRoutes,
   daily,
+  // A cada 10 minutos: disco quase cheio avisa o dono antes de as fotos pararem de salvar.
+  tick: async ({ ctx }) => {
+    if (diskLow(diskInfo(ctx.config.dataDir))) await warnOwner(ctx);
+  },
 };

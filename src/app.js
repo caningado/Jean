@@ -29,6 +29,7 @@ import voz from './modules/voz/index.js';
 import ajuda from './modules/ajuda/index.js';
 import agenda from './modules/agenda/index.js';
 import mcp from './modules/mcp/index.js';
+import { isDiskFull, warnOwner, DISK_FULL_MESSAGE } from './lib/disco.js';
 
 // Para criar um módulo novo: faça uma pasta em src/modules, exporte o objeto
 // do módulo (veja src/modules/README.md) e acrescente ele aqui.
@@ -123,7 +124,14 @@ export function createApp(ctx) {
   app.use(express.static(publicDir, { index: 'index.html' }));
 
   app.use((err, req, res, next) => {
+    // Disco cheio (fotos, banco): mensagem clara e aviso ao dono no WhatsApp.
+    if (isDiskFull(err)) {
+      warnOwner(ctx, { full: true }).catch(() => {});
+      ctx.log('Erro', err);
+      return res.status(507).json({ error: DISK_FULL_MESSAGE });
+    }
     const status = err.status || err.statusCode || 500;
+    if (status === 507) return res.status(507).json({ error: err.message });
     if (status >= 500) ctx.log('Erro', err);
     res.status(status).json(status >= 500 ? { error: 'Erro no servidor. Tente de novo.' } : { error: err.message, code: err.code, options: err.options });
   });

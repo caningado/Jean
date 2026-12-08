@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { checkMoney, ValidationError } from '../../lib/validate.js';
 import { readPhotoText } from '../../lib/foto-texto.js';
+import { writeData } from '../../lib/disco.js';
 
 export const CATEGORIES = {
   combustivel: 'Combustível',
@@ -46,7 +47,7 @@ function savePhotoFile(ctx, buffer) {
   const dir = path.join(ctx.config.uploadsDir, PHOTO_DIR);
   fs.mkdirSync(dir, { recursive: true });
   const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.jpg`;
-  fs.writeFileSync(path.join(dir, name), buffer);
+  writeData(ctx, path.join(dir, name), buffer);
   return name;
 }
 const photoPath = (ctx, name) => (name && PHOTO_NAME.test(name) ? path.join(ctx.config.uploadsDir, PHOTO_DIR, name) : null);

@@ -3158,6 +3158,10 @@ screens.backup = async () => {
       <p class="sub">${info.last_download ? `Último backup baixado: ${when(info.last_download)}.` : 'Nenhum backup baixado ainda.'}</p>
       <a class="btn block" href="/api/backup.zip">⬇️ Baixar backup agora</a>
     </div>
+    ${info.disk ? `<div class="card"><h2>Disco do servidor</h2>
+      <p${info.disk_low ? ' class="warn"' : ''}>${info.disk_low ? '⚠️ ' : ''}Usado: <strong>${info.disk.used_pct}%</strong> (sobram ${(info.disk.free / 1073741824).toFixed(1).replace('.', ',')} GB de ${(info.disk.total / 1073741824).toFixed(1).replace('.', ',')} GB).</p>
+      ${info.disk_low ? '<p class="sub">Quando o disco enche, as fotos novas não são salvas. Para aumentar: Render › serviço do guincho › <strong>Disks</strong> › aumente o tamanho (cerca de US$ 0,25 por GB por mês). Nada é apagado.</p>' : ''}
+    </div>` : ''}
     <div class="card"><h2>Como guardar no Google Drive</h2>
       <ol class="steps"><li>Toque em <strong>Baixar backup agora</strong>.</li>
       <li>No celular, abra o arquivo baixado e escolha <strong>Compartilhar › Drive</strong> (ou "Salvar no Drive").</li>
