@@ -246,6 +246,31 @@ function savePhoto(ctx, { serviceId, kind, angle = null, buffer, mime, userId, p
   return id;
 }
 
+// Fotos antigas (de antes de 08/12) guardavam a original e a carimbada. O dono decidiu
+// (08/12) apagar as originais: fica só a carimbada. Só apaga quando a carimbada existe.
+// Faz aos poucos (lotes) para não travar o servidor; depois de limpo, não acha mais nada.
+export function dropOldOriginals(ctx, limit = 200) {
+  const rows = ctx.db.prepare('SELECT id, file, stamped_file FROM photos WHERE stamped_file IS NOT NULL AND file <> stamped_file LIMIT ?').all(limit);
+  const set = ctx.db.prepare("UPDATE photos SET file = stamped_file, mime = 'image/jpeg' WHERE id = ?");
+  let count = 0;
+  let bytes = 0;
+  for (const r of rows) {
+    const stamped = path.join(ctx.config.uploadsDir, r.stamped_file);
+    if (!fs.existsSync(stamped)) {
+      // Sem a carimbada no disco: a original continua sendo a foto.
+      ctx.db.prepare('UPDATE photos SET stamped_file = NULL WHERE id = ?').run(r.id);
+      continue;
+    }
+    const original = path.join(ctx.config.uploadsDir, r.file);
+    bytes += fs.statSync(original, { throwIfNoEntry: false })?.size || 0;
+    set.run(r.id);
+    fs.rmSync(original, { force: true });
+    count++;
+  }
+  if (count) ctx.log(`Fotos: apaguei ${count} original(is) que já tinham a carimbada (${Math.round(bytes / 1048576)} MB)`);
+  return { count, bytes };
+}
+
 // ---------- carimbo (data, hora e endereço escritos na foto) ----------
 const stampQueues = new WeakMap();
 function queueStamp(ctx, id, buffer, place) {
@@ -595,6 +620,10 @@ export default {
   routes,
   publicRoutes,
   onMedia,
+  // A cada 10 minutos, até acabar: apaga as originais antigas que já têm a carimbada.
+  tick({ ctx }) {
+    dropOldOriginals(ctx);
+  },
   setup(ctx) {
     ctx.api.fotos = {
       // "antes"/"depois" ligado: as próximas fotos são do carro, nem precisa olhar o que são.
