@@ -291,11 +291,15 @@ async function stamp(ctx, id, buffer, given) {
     stamped = photo.file.replace(/\.[a-z]+$/i, '') + '-carimbo.jpg';
     writeData(ctx, path.join(ctx.config.uploadsDir, stamped), out);
   }
+  // Guarda só a carimbada (dono 08/12, para economizar disco): ela passa a ser a foto e a
+  // original é apagada. Sem carimbo (falhou), a foto fica como chegou: nunca perde a foto.
   // A foto pode ter sido apagada enquanto o carimbo era feito.
   const still = ctx.db
-    .prepare('UPDATE photos SET stamped_file = ?, lat = ?, lng = ?, address = ?, taken_at = ?, place_source = ? WHERE id = ?')
-    .run(stamped, place?.lat ?? null, place?.lng ?? null, address, takenAt, place?.source || null, id);
-  if (!Number(still.changes) && stamped) fs.rmSync(path.join(ctx.config.uploadsDir, stamped), { force: true });
+    .prepare('UPDATE photos SET file = COALESCE(?, file), mime = COALESCE(?, mime), stamped_file = ?, lat = ?, lng = ?, address = ?, taken_at = ?, place_source = ? WHERE id = ?')
+    .run(stamped, stamped ? 'image/jpeg' : null, stamped, place?.lat ?? null, place?.lng ?? null, address, takenAt, place?.source || null, id);
+  if (!stamped) return;
+  if (!Number(still.changes)) fs.rmSync(path.join(ctx.config.uploadsDir, stamped), { force: true });
+  else fs.rmSync(path.join(ctx.config.uploadsDir, photo.file), { force: true });
 }
 
 // Localização 📍 mandada no WhatsApp: guarda para carimbar as próximas fotos.
@@ -508,7 +512,7 @@ function routes(api, ctx) {
     const photo = ctx.db.prepare('SELECT * FROM photos WHERE id = ?').get(Number(req.params.id));
     if (!photo) throw new HttpError(404, 'Foto não encontrada.');
     findServiceFor(ctx, req.user, photo.service_id);
-    // Mostra a foto carimbada; ?original=1 abre a foto como chegou.
+    // Mostra a foto carimbada (a original não é mais guardada desde 08/12; ?original=1 só vale nas antigas).
     if (photo.stamped_file && req.query.original == null) {
       res.type('image/jpeg');
       return res.sendFile(path.join(ctx.config.uploadsDir, photo.stamped_file));

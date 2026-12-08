@@ -8,7 +8,7 @@ import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelconte
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { nowIso } from '../../lib/util.js';
 import { registerTools } from './tools.js';
-import { caixaMigrations, createCaixa, registerCaixaTools } from './caixa.js';
+import { caixaMigrations, cleanTreatedPhotos, createCaixa, registerCaixaTools } from './caixa.js';
 import { migrations, createOAuthProvider, createLoginGuard, loginBodyParser, clientIp, owners } from './oauth.js';
 
 export const MCP_PATH = '/mcp';
@@ -73,6 +73,11 @@ export default {
 
   setup(ctx) {
     ctx.api.caixa = createCaixa(ctx);
+  },
+
+  // A cada 10 minutos: apaga do disco as fotos da caixa já tratadas há mais de 2 dias.
+  tick({ ctx, now }) {
+    cleanTreatedPhotos(ctx, now);
   },
 
   publicRoutes(app, ctx) {
