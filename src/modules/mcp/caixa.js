@@ -9,6 +9,7 @@ import { askGemini } from '../../lib/gemini.js';
 import { mapLink } from '../../lib/validate.js';
 import { imageForClaude } from '../../lib/imagem.js';
 import { logAction } from './tools.js';
+import { writeData } from '../../lib/disco.js';
 
 export const caixaMigrations = [
   `CREATE TABLE jay_inbox (
@@ -121,7 +122,7 @@ export function createCaixa(ctx) {
       const dir = path.join(ctx.config.uploadsDir, PHOTO_DIR);
       fs.mkdirSync(dir, { recursive: true });
       const name = `${PHOTO_DIR}/${row.id}.${ext}`;
-      fs.writeFileSync(path.join(ctx.config.uploadsDir, name), file.buffer);
+      writeData(ctx, path.join(ctx.config.uploadsDir, name), file.buffer);
       ctx.db.prepare('UPDATE jay_inbox SET file = ?, mime = ? WHERE id = ?').run(name, mime, row.id);
       return true;
     },
@@ -135,7 +136,7 @@ export function createCaixa(ctx) {
       if (!row) return false;
       fs.mkdirSync(path.join(ctx.config.uploadsDir, DOC_DIR), { recursive: true });
       const name = `${DOC_DIR}/${row.id}.pdf`;
-      fs.writeFileSync(path.join(ctx.config.uploadsDir, name), file.buffer);
+      writeData(ctx, path.join(ctx.config.uploadsDir, name), file.buffer);
       ctx.db.prepare('UPDATE jay_inbox SET doc_file = ? WHERE id = ?').run(name, row.id);
       return true;
     },

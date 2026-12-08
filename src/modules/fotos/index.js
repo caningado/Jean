@@ -9,6 +9,7 @@ import { simplify, nowIso, HttpError } from '../../lib/util.js';
 import { readVinBarcode } from '../../lib/barcode.js';
 import { coordsOf } from '../../lib/validate.js';
 import { afterDone } from './cobranca.js';
+import { writeData } from '../../lib/disco.js';
 import { readPhotoMeta, takenToIso, stampPhoto, stampDate, coordsText } from '../../lib/carimbo.js';
 
 const KINDS = { antes: 'antes', depois: 'depois', vin: 'vin', outro: 'outro' };
@@ -86,7 +87,7 @@ function saveDoc(ctx, { serviceId, buffer, mime, name, userId }) {
   const dir = path.join(ctx.config.uploadsDir, `servico-${serviceId}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = `${Date.now()}-gatepass-${crypto.randomBytes(3).toString('hex')}${DOC_TYPES[mime]}`;
-  fs.writeFileSync(path.join(dir, file), buffer);
+  writeData(ctx, path.join(dir, file), buffer);
   const info = ctx.db
     .prepare('INSERT INTO service_docs (service_id, kind, name, file, mime, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(serviceId, 'gatepass', clean, path.join(`servico-${serviceId}`, file), mime, userId, nowIso());
@@ -235,7 +236,7 @@ function savePhoto(ctx, { serviceId, kind, angle = null, buffer, mime, userId, p
   const dir = path.join(ctx.config.uploadsDir, `servico-${serviceId}`);
   fs.mkdirSync(dir, { recursive: true });
   const name = `${Date.now()}-${kind}-${crypto.randomBytes(3).toString('hex')}${EXTENSIONS[mime] || '.jpg'}`;
-  fs.writeFileSync(path.join(dir, name), buffer);
+  writeData(ctx, path.join(dir, name), buffer);
   const info = ctx.db
     .prepare('INSERT INTO photos (service_id, kind, angle, file, mime, uploaded_by, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(serviceId, kind, angle, path.join(`servico-${serviceId}`, name), mime || 'image/jpeg', userId, nowIso(), origin);
@@ -288,7 +289,7 @@ async function stamp(ctx, id, buffer, given) {
   let stamped = null;
   if (out) {
     stamped = photo.file.replace(/\.[a-z]+$/i, '') + '-carimbo.jpg';
-    fs.writeFileSync(path.join(ctx.config.uploadsDir, stamped), out);
+    writeData(ctx, path.join(ctx.config.uploadsDir, stamped), out);
   }
   // A foto pode ter sido apagada enquanto o carimbo era feito.
   const still = ctx.db
