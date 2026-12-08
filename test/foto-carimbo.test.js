@@ -41,7 +41,7 @@ test('lê o GPS e a hora gravados na foto', async () => {
   assert.deepEqual(await readPhotoMeta(semGps), {});
 });
 
-test('painel: a foto sai carimbada com data, hora e endereço do GPS da foto; a original fica guardada', async (t) => {
+test('painel: a foto sai carimbada com data, hora e endereço do GPS da foto; só a carimbada fica guardada (dono 08/12)', async (t) => {
   const ctx = makeContext();
   const asked = fakeGeo(ctx);
   const { call } = await startServer(t, ctx);
@@ -56,13 +56,16 @@ test('painel: a foto sai carimbada com data, hora e endereço do GPS da foto; a 
   assert.equal(asked.length, 1);
   assert.ok(fs.existsSync(path.join(ctx.config.uploadsDir, photo.stamped_file)));
 
-  // O painel mostra a carimbada; ?original=1 devolve a foto como chegou.
+  // Só a carimbada fica no disco (economiza espaço): a original foi apagada.
+  assert.equal(photo.file, photo.stamped_file);
+  assert.equal(photo.mime, 'image/jpeg');
+  assert.deepEqual(fs.readdirSync(path.join(ctx.config.uploadsDir, `servico-${s.id}`)), [path.basename(photo.stamped_file)]);
+
+  // O painel mostra a carimbada.
   const detail = await (await call('GET', `/services/${s.id}/photos`)).json();
   assert.match(detail[0].url, /\?c=1$/);
   assert.equal(detail[0].address, '11435 Rocket Blvd, Orlando, Florida 32824');
   const shown = Buffer.from(await (await call('GET', `/photos/${id}/file`)).arrayBuffer());
-  const original = Buffer.from(await (await call('GET', `/photos/${id}/file?original=1`)).arrayBuffer());
-  assert.ok(original.equals(comGps));
   assert.ok(!shown.equals(comGps));
   // Quadradinho escuro discreto no canto de baixo à direita; o resto da foto não muda.
   const img = await Jimp.read(shown);
@@ -70,7 +73,7 @@ test('painel: a foto sai carimbada com data, hora e endereço do GPS da foto; a 
   const otherCorner = img.getPixelColor(10, img.height - 10) >>> 24;
   assert.ok(corner < otherCorner, 'canto de baixo à direita mais escuro');
 
-  // Apagar a foto apaga as duas.
+  // Apagar a foto apaga o arquivo.
   assert.equal((await call('DELETE', `/photos/${id}`)).status, 200);
   assert.ok(!fs.existsSync(path.join(ctx.config.uploadsDir, photo.stamped_file)));
 });

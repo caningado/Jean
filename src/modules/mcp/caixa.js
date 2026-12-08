@@ -93,6 +93,27 @@ const KIND = { image: 'foto', document: 'arquivo', audio: 'áudio', location: 'l
 const HOLD_TYPES = ['text', 'location', 'contacts'];
 const RECEIPT_MS = 60 * 1000;
 
+// Fotos da caixa já tratadas são apagadas do disco (dono 08/12: não tem por que guardar).
+// Espera 2 dias depois de tratada, para dar tempo de escolher qual foto vai para o serviço.
+// A foto levada para o serviço (anexar_foto_caixa) é uma cópia: continua no serviço.
+export const TREATED_PHOTO_DAYS = 2;
+export function cleanTreatedPhotos(ctx, now = new Date()) {
+  const before = new Date(now.getTime() - TREATED_PHOTO_DAYS * 86400000).toISOString();
+  const rows = ctx.db.prepare('SELECT id, file FROM jay_inbox WHERE done_at IS NOT NULL AND done_at < ? AND file IS NOT NULL').all(before);
+  const clear = ctx.db.prepare('UPDATE jay_inbox SET file = NULL WHERE id = ?');
+  let bytes = 0;
+  for (const r of rows) {
+    if (String(r.file).startsWith(`${PHOTO_DIR}/`)) {
+      const full = path.join(ctx.config.uploadsDir, r.file);
+      bytes += fs.statSync(full, { throwIfNoEntry: false })?.size || 0;
+      fs.rmSync(full, { force: true });
+    }
+    clear.run(r.id);
+  }
+  if (rows.length) ctx.log?.(`Caixa de entrada: apaguei ${rows.length} foto(s) já tratada(s) (${Math.round(bytes / 1048576)} MB)`);
+  return { count: rows.length, bytes };
+}
+
 export function createCaixa(ctx) {
   const lastReceipt = new Map();
   return {
@@ -300,7 +321,7 @@ export function registerCaixaTools(server, ctx, user) {
       const row = ctx.db.prepare('SELECT * FROM jay_inbox WHERE id = ?').get(id);
       const file = row?.file && path.join(ctx.config.uploadsDir, row.file);
       if (!file || !row.file.startsWith(`${PHOTO_DIR}/`) || !fs.existsSync(file)) {
-        return { content: [{ type: 'text', text: row ? 'Essa mensagem não tem foto guardada (fotos de antes desta atualização não foram guardadas).' : `Não achei a mensagem [${id}].` }], isError: true };
+        return { content: [{ type: 'text', text: row ? (row.done_at ? `Essa foto não está mais guardada: fotos da caixa são apagadas ${TREATED_PHOTO_DAYS} dias depois de tratadas (a que foi levada para um serviço continua lá; veja com ver_fotos_servico).` : 'Essa mensagem não tem foto guardada (não chegou a ser salva).') : `Não achei a mensagem [${id}].` }], isError: true };
       }
       logAction(ctx, user, null, 'ver_foto_caixa', { id });
       return {
@@ -380,7 +401,7 @@ export function registerCaixaTools(server, ctx, user) {
     'marcar_caixa_lida',
     {
       title: 'Marcar mensagens como tratadas',
-      description: 'Marca mensagens da caixa de entrada do Jay como tratadas (não apaga nada). Informe o serviço criado com elas, se houver. Não leva fotos para o serviço: para isso use anexar_foto_caixa com a foto que o dono escolher.',
+      description: `Marca mensagens da caixa de entrada do Jay como tratadas. As fotos delas são apagadas ${TREATED_PHOTO_DAYS} dias depois (a que foi levada para o serviço continua no serviço). Informe o serviço criado com elas, se houver. Não leva fotos para o serviço: para isso use anexar_foto_caixa com a foto que o dono escolher.`,
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('Os números entre colchetes da caixa de entrada'),
         numero_servico: z.number().int().optional(),
