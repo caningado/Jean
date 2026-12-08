@@ -130,3 +130,34 @@ test('FOTO_CARIMBO=off: guarda a foto sem carimbo', async () => {
   await ctx.api.fotos.stamped();
   assert.equal(ctx.db.prepare('SELECT stamped_file FROM photos').get().stamped_file, null);
 });
+
+test('fotos antigas: a original é apagada quando a carimbada existe (dono 08/12)', async () => {
+  const { dropOldOriginals } = await import('../src/modules/fotos/index.js');
+  const ctx = makeContext();
+  const dono = ctx.db.prepare("SELECT * FROM users WHERE role = 'dono'").get();
+  const s = ctx.data.services.create({ contact_name: 'Ana', pickup: '12 Main St, Orlando FL' }, dono.id);
+  const dir = path.join(ctx.config.uploadsDir, `servico-${s.id}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const put = (name) => fs.writeFileSync(path.join(dir, name), Buffer.from([255, 216, 255, 217]));
+  const add = ctx.db.prepare("INSERT INTO photos (service_id, kind, file, mime, stamped_file, created_at) VALUES (?, 'antes', ?, 'image/png', ?, '2026-11-20T10:00:00Z')");
+  put('a.png');
+  put('a-carimbo.jpg');
+  const comCarimbo = Number(add.run(s.id, `servico-${s.id}/a.png`, `servico-${s.id}/a-carimbo.jpg`).lastInsertRowid);
+  put('b.jpg');
+  const semArquivoCarimbo = Number(add.run(s.id, `servico-${s.id}/b.jpg`, `servico-${s.id}/b-carimbo.jpg`).lastInsertRowid);
+  put('c.jpg');
+  const semCarimbo = Number(add.run(s.id, `servico-${s.id}/c.jpg`, null).lastInsertRowid);
+
+  assert.equal(dropOldOriginals(ctx).count, 1);
+  const get = (id) => ctx.db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
+  assert.equal(get(comCarimbo).file, `servico-${s.id}/a-carimbo.jpg`);
+  assert.equal(get(comCarimbo).mime, 'image/jpeg');
+  assert.ok(!fs.existsSync(path.join(dir, 'a.png')));
+  assert.ok(fs.existsSync(path.join(dir, 'a-carimbo.jpg')));
+  // Carimbada sumiu do disco: a original fica e volta a ser a foto.
+  assert.ok(fs.existsSync(path.join(dir, 'b.jpg')));
+  assert.equal(get(semArquivoCarimbo).stamped_file, null);
+  assert.ok(fs.existsSync(path.join(dir, 'c.jpg')));
+  assert.equal(get(semCarimbo).file, `servico-${s.id}/c.jpg`);
+  assert.equal(dropOldOriginals(ctx).count, 0);
+});
