@@ -247,11 +247,17 @@ async function shrinkImage(file, max = 1600) {
 // (só se a foto acabou de ser tirada: foto antiga da galeria não é daqui).
 let exifrPromise = null;
 let lastFix = null;
-function hereNow() {
+let gpsSlowAt = 0;
+function hereNow(maxWait = 8000) {
   if (!navigator.geolocation) return Promise.resolve(null);
   if (lastFix && Date.now() - lastFix.at < 2 * 60000) return Promise.resolve(lastFix);
+  // GPS acabou de demorar sem achar o lugar: não faz a próxima foto esperar de novo.
+  if (Date.now() - gpsSlowAt < 60000) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), 8000);
+    const timer = setTimeout(() => {
+      gpsSlowAt = Date.now();
+      resolve(null);
+    }, maxWait);
     navigator.geolocation.getCurrentPosition(
       (p) => {
         clearTimeout(timer);
@@ -267,13 +273,39 @@ function hereNow() {
   });
 }
 
-async function photoPlace(file) {
+// GPS ligado enquanto a câmera está aberta: cada foto já tem o lugar na hora, sem esperar.
+let gpsWatch = null;
+function watchHere(on) {
+  if (!navigator.geolocation) return;
+  if (on && gpsWatch == null) {
+    gpsWatch = navigator.geolocation.watchPosition(
+      (p) => (lastFix = { lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() }),
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 30000 }
+    );
+  } else if (!on && gpsWatch != null) {
+    navigator.geolocation.clearWatch(gpsWatch);
+    gpsWatch = null;
+  }
+}
+
+// Leitor do GPS/hora gravados na foto. Com sinal fraco não espera mais que 3 s para baixar.
+function loadExifr() {
+  exifrPromise ??= import('/vendor/exifr.mjs').catch((err) => {
+    exifrPromise = null;
+    throw err;
+  });
+  return Promise.race([exifrPromise, new Promise((_, no) => setTimeout(() => no(new Error('demorou')), 3000))]);
+}
+
+// at = hora em que a foto foi tirada (o botão), não a de agora.
+async function photoPlace(file, at = new Date()) {
   const q = new URLSearchParams();
   // Foto sem data gravada: vale a hora do arquivo (a câmera acabou de criar). Print colado não é do lugar.
   let fresh = !file || (/jpe?g|hei[cf]/i.test(file.type) && Math.abs(Date.now() - (file.lastModified || 0)) < 30 * 60000);
   if (file) {
     try {
-      const exifr = await (exifrPromise ??= import('/vendor/exifr.mjs'));
+      const exifr = await loadExifr();
       const gps = await exifr.gps(file).catch(() => null);
       if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude) && (gps.latitude || gps.longitude)) {
         q.set('lat', gps.latitude);
@@ -291,7 +323,8 @@ async function photoPlace(file) {
     }
   }
   if (!q.has('lat') && fresh) {
-    const here = await hereNow();
+    // Não segura a foto esperando o GPS: no máximo 2,5 s (com a câmera aberta ele já está ligado).
+    const here = await hereNow(2500);
     if (here) {
       q.set('lat', here.lat);
       q.set('lng', here.lng);
@@ -301,7 +334,7 @@ async function photoPlace(file) {
   // Sem hora gravada na foto: vale a hora de agora (a da foto), não a do envio, que pode
   // demorar com sinal fraco (fila do celular).
   if (!q.has('tirada')) {
-    const d = new Date();
+    const d = at;
     const p2 = (n) => String(Math.abs(n)).padStart(2, '0');
     const off = -d.getTimezoneOffset();
     q.set('tirada', `${d.getFullYear()}:${p2(d.getMonth() + 1)}:${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}${off < 0 ? '-' : '+'}${p2(Math.trunc(off / 60))}:${p2(off % 60)}`);
@@ -518,8 +551,8 @@ const photoQueue = (() => {
 })();
 
 // Diminui a foto, lê lugar e hora (antes de diminuir, que apaga isso) e põe na fila.
-async function queueServicePhoto(serviceId, { kind, angle = null, blob = null, file = null }) {
-  const place = await photoPlace(file);
+async function queueServicePhoto(serviceId, { kind, angle = null, blob = null, file = null, at = new Date() }) {
+  const place = await photoPlace(file, at);
   const image = blob || (await shrinkImage(file));
   const query = `kind=${kind}${angle ? `&angle=${angle}` : ''}${place}`;
   return photoQueue.add(serviceId, query, image, { kind, angle });
@@ -4192,9 +4225,10 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
   let index = 0;
   let saved = 0;
   hereNow(); // já pede o GPS (e a permissão) enquanto a câmera abre
+  watchHere(true); // e deixa ligado até fechar a câmera
   // Guarda no celular (na hora) e a fila manda para o sistema quando der.
-  const upload = async (blob, angle, file = null) => {
-    await queueServicePhoto(serviceId, { kind, angle, blob, file });
+  const upload = async (blob, angle, file = null, at = new Date()) => {
+    await queueServicePhoto(serviceId, { kind, angle, blob, file, at });
     saved++;
   };
 
@@ -4214,6 +4248,7 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
         break;
       }
     }
+    watchHere(false);
     if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} guardada${saved === 1 ? '' : 's'}`);
     return saved;
   }
@@ -4315,6 +4350,7 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
     if (!video.videoWidth || button('shoot').disabled) return;
     if (!turnHint.hidden) return toast(turnHint.textContent.trim().replace('📱', '').trim());
     const angle = queue[index];
+    const at = new Date();
     const canvas = document.createElement('canvas');
     const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.round(video.videoWidth * scale);
@@ -4326,7 +4362,7 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
     button('shoot').disabled = true;
     status.textContent = 'Guardando…';
     try {
-      await upload(blob, angle);
+      await upload(blob, angle, null, at);
       status.textContent = `✅ ${ANGLE_LABEL[angle]} guardada`;
       if (onlyAngle) return finish();
       index++;
@@ -4348,6 +4384,7 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
   if (history.state?.scanner) history.back();
   stream.getTracks().forEach((t) => t.stop());
   overlay.remove();
+  watchHere(false);
   if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} guardada${saved === 1 ? '' : 's'}`);
   return saved;
 }
