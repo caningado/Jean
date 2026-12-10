@@ -74,6 +74,10 @@ const migrations = [
   // De onde veio a foto: 'caixa' = o dono mandou ao Jay e foi anexada ao serviço (para o
   // motorista saber qual é o carro). Essas não levam carimbo (não são a prova da retirada).
   `ALTER TABLE photos ADD COLUMN origin TEXT;`,
+  // Fila do celular (sinal fraco): cada foto leva um código feito no celular. Se o envio chegou
+  // mas a resposta se perdeu, o celular manda de novo e o servidor não grava a foto duas vezes.
+  `ALTER TABLE photos ADD COLUMN client_id TEXT;
+   CREATE INDEX photos_client ON photos(service_id, client_id);`,
 ];
 
 // Localização 📍 do WhatsApp vale para as fotos dos próximos 60 minutos.
@@ -232,14 +236,14 @@ function attachInboxPhoto(ctx, { serviceId, file, mime, userId }) {
   return savePhoto(ctx, { serviceId, kind: 'outro', buffer, mime, userId, origin: 'caixa' });
 }
 
-function savePhoto(ctx, { serviceId, kind, angle = null, buffer, mime, userId, place = null, origin = null }) {
+function savePhoto(ctx, { serviceId, kind, angle = null, buffer, mime, userId, place = null, origin = null, clientId = null }) {
   const dir = path.join(ctx.config.uploadsDir, `servico-${serviceId}`);
   fs.mkdirSync(dir, { recursive: true });
   const name = `${Date.now()}-${kind}-${crypto.randomBytes(3).toString('hex')}${EXTENSIONS[mime] || '.jpg'}`;
   writeData(ctx, path.join(dir, name), buffer);
   const info = ctx.db
-    .prepare('INSERT INTO photos (service_id, kind, angle, file, mime, uploaded_by, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(serviceId, kind, angle, path.join(`servico-${serviceId}`, name), mime || 'image/jpeg', userId, nowIso(), origin);
+    .prepare('INSERT INTO photos (service_id, kind, angle, file, mime, uploaded_by, created_at, origin, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(serviceId, kind, angle, path.join(`servico-${serviceId}`, name), mime || 'image/jpeg', userId, nowIso(), origin, clientId);
   const id = Number(info.lastInsertRowid);
   // O carimbo demora 1 ou 2 segundos: é feito depois, sem segurar a resposta.
   if (ctx.config.fotoCarimbo && !origin) queueStamp(ctx, id, buffer, place);
@@ -483,13 +487,19 @@ function routes(api, ctx) {
     const service = findServiceFor(ctx, req.user, req.params.id);
     const kind = KINDS[req.query.kind] || 'outro';
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Mande uma foto.');
+    // Mesma foto mandada de novo pela fila do celular: devolve a que já está guardada.
+    const clientId = /^[\w-]{8,64}$/.test(String(req.query.uid || '')) ? String(req.query.uid) : null;
+    if (clientId) {
+      const old = ctx.db.prepare('SELECT id, kind, angle FROM photos WHERE service_id = ? AND client_id = ?').get(service.id, clientId);
+      if (old) return res.status(200).json({ ...old, url: `/api/photos/${old.id}/file`, repeated: true });
+    }
     let angle = null;
     if (kind === 'antes' || kind === 'depois') {
       angle = req.query.angle ? (ANGLE_LABEL[req.query.angle] ? req.query.angle : null) : nextAngle(ctx, service.id, kind);
       if (req.query.angle && !angle) throw new HttpError(400, 'Ângulo inválido.');
     }
     const place = placeFromQuery(ctx, req.query);
-    const id = savePhoto(ctx, { serviceId: service.id, kind, angle, buffer: req.body, mime: req.headers['content-type'], userId: req.user.id, place });
+    const id = savePhoto(ctx, { serviceId: service.id, kind, angle, buffer: req.body, mime: req.headers['content-type'], userId: req.user.id, place, clientId });
     res.status(201).json({ id, kind, angle, url: `/api/photos/${id}/file` });
   });
 
