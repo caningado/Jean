@@ -550,7 +550,7 @@ export function registerTools(server, ctx, user) {
             minutes = r.minutes;
             out.push(...routeLines(r));
             if (r.has_tolls) out.push('O valor do pedágio é o de carro: o guincho com carro em cima pode pagar mais. A sugestão de preço usa as milhas da rota com pedágio; se o dono for pela rota sem pedágio, chame de novo com milhas.');
-          } else if (ctx.rotas.lastError) out.push(`Não deu para calcular a rota. ${ctx.rotas.lastError.texto} Pergunte as milhas ao dono.`);
+          } else if (ctx.rotas.lastError) out.push(`Não deu para calcular a rota. ${ctx.rotas.lastError.texto} (Google: ${ctx.rotas.lastError.raw}) Pergunte as milhas ao dono.`);
           else out.push('O Google Maps não achou a rota entre esses dois endereços. Confira os endereços ou pergunte as milhas ao dono.');
         }
       }
