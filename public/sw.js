@@ -1,10 +1,17 @@
 // Guarda a "casca" do app para abrir rápido, mesmo com sinal fraco.
 // Os dados (/api) sempre vêm do servidor.
-const CACHE = 'guincho-v148';
+const CACHE = 'guincho-v149';
 const SHELL = ['/', '/index.html', '/manutencao.html', '/app.js', '/style.css', '/icon.svg', '/manifest.webmanifest'];
+// Usados na hora da foto: ficam guardados para a câmera não esperar o sinal (se faltar um, não trava a instalação).
+const PHOTO_FILES = ['/vendor/exifr.mjs', '/carros/carro-frente.png', '/carros/carro-lateral.png', '/carros/carro-traseira.png'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((c) => c.addAll(SHELL).then(() => Promise.all(PHOTO_FILES.map((f) => c.add(f).catch(() => {})))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -26,6 +33,23 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((res) => (res.status >= 502 && res.status <= 504 ? maintenance().then((hit) => hit || res) : res))
         .catch(() => maintenance().then((hit) => hit || Response.error()))
+    );
+    return;
+  }
+  // Leitor da foto e desenhos do carro: não mudam, então vêm do que está guardado (rápido com sinal fraco).
+  if (PHOTO_FILES.includes(url.pathname)) {
+    event.respondWith(
+      caches.match(event.request).then(
+        (hit) =>
+          hit ||
+          fetch(event.request).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(event.request, copy));
+            }
+            return res;
+          })
+      )
     );
     return;
   }
