@@ -224,6 +224,9 @@ function formData(form) {
 }
 
 // Diminui a foto antes de enviar (economiza dados e espaço).
+// Qualidade do JPEG das fotos do carro: 0.8 deixa a foto ~25% menor que 0.85, sem diferença
+// que dê para ver no celular (sobe mais rápido com sinal fraco).
+const PHOTO_QUALITY = 0.8;
 async function shrinkImage(file, max = 1600) {
   try {
     const bitmap = await createImageBitmap(file);
@@ -232,7 +235,7 @@ async function shrinkImage(file, max = 1600) {
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b || file), 'image/jpeg', 0.85));
+    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b || file), 'image/jpeg', PHOTO_QUALITY));
   } catch {
     return file;
   }
@@ -295,8 +298,231 @@ async function photoPlace(file) {
       q.set('origem', 'celular');
     }
   }
+  // Sem hora gravada na foto: vale a hora de agora (a da foto), não a do envio, que pode
+  // demorar com sinal fraco (fila do celular).
+  if (!q.has('tirada')) {
+    const d = new Date();
+    const p2 = (n) => String(Math.abs(n)).padStart(2, '0');
+    const off = -d.getTimezoneOffset();
+    q.set('tirada', `${d.getFullYear()}:${p2(d.getMonth() + 1)}:${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}${off < 0 ? '-' : '+'}${p2(Math.trunc(off / 60))}:${p2(off % 60)}`);
+  }
   const text = q.toString();
   return text ? '&' + text : '';
+}
+
+// ---------- fila de fotos no celular (sinal fraco) ----------
+// A foto é guardada primeiro no próprio celular (IndexedDB) e o motorista já segue.
+// Depois o app manda sozinho, uma por vez, e tenta de novo quando o sinal voltar.
+// Cada foto leva um código (uid): se o envio chegou mas a resposta se perdeu, o servidor
+// não grava duas vezes. Lugar e hora vão junto, lidos na hora da foto (não na hora do envio).
+const photoQueue = (() => {
+  const DB = 'guincho-fotos';
+  const STORE = 'fila';
+  let dbPromise = null;
+  const open = () =>
+    (dbPromise ??= new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'uid' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
+    }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(STORE, mode);
+      const out = fn(t.objectStore(STORE));
+      t.oncomplete = () => resolve(out?.result);
+      t.onerror = t.onabort = () => reject(t.error);
+    });
+  };
+  const all = async () => ((await tx('readonly', (s) => s.getAll())) || []).sort((a, b) => a.at - b.at);
+  const put = (item) => tx('readwrite', (s) => s.put(item));
+  const drop = (uid) => tx('readwrite', (s) => s.delete(uid));
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
+
+  let running = false;
+  let timer = null;
+  let waitLogin = false;
+  let count = { total: 0, errors: 0 };
+  const urls = new Map(); // uid -> endereço da imagem guardada (para mostrar na tela)
+
+  // Aviso fixo na tela: quantas fotos faltam enviar. Tocar mostra o que está acontecendo.
+  const badge = document.createElement('button');
+  badge.type = 'button';
+  badge.className = 'photo-queue hidden';
+  badge.onclick = () => explain();
+  document.body.append(badge);
+  const paint = () => {
+    const { total, errors } = count;
+    badge.classList.toggle('hidden', !total);
+    badge.classList.toggle('erro', Boolean(errors));
+    if (!total) return;
+    const n = `${total} foto${total > 1 ? 's' : ''}`;
+    badge.textContent = errors ? `⚠️ ${n} sem enviar · toque aqui` : running && navigator.onLine !== false ? `📤 Enviando ${n}…` : `📤 ${n} esperando sinal`;
+  };
+  const refresh = async () => {
+    try {
+      const list = await all();
+      count = { total: list.length, errors: list.filter((i) => i.error).length };
+    } catch {
+      count = { total: 0, errors: 0 };
+    }
+    paint();
+  };
+
+  // Manda uma foto. Devolve 'ok', 'retry' (sinal/servidor: tentar depois), 'login' ou a mensagem de erro (não aceita).
+  const sendOne = async (item) => {
+    const ctrl = new AbortController();
+    const stop = setTimeout(() => ctrl.abort(), 120000);
+    try {
+      const res = await fetch(`/api/services/${item.serviceId}/photos?${item.query}&uid=${encodeURIComponent(item.uid)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: item.blob,
+        signal: ctrl.signal,
+      });
+      if (res.ok) return 'ok';
+      if (res.status === 401) return 'login';
+      // Sinal, servidor reiniciando (502/503/504), disco cheio (507), muitos pedidos: tenta depois.
+      if (res.status >= 500 || res.status === 408 || res.status === 429) return 'retry';
+      const data = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => null) : null;
+      return data?.error || 'O sistema não aceitou a foto.';
+    } catch {
+      return 'retry';
+    } finally {
+      clearTimeout(stop);
+    }
+  };
+
+  const later = (tries) => {
+    clearTimeout(timer);
+    // 5 s, 10 s, 20 s, 40 s… até 2 minutos entre as tentativas.
+    timer = setTimeout(flush, Math.min(120000, 5000 * 2 ** Math.min(tries, 5)));
+  };
+
+  async function flush() {
+    if (running || waitLogin) return;
+    clearTimeout(timer);
+    running = true;
+    const sent = new Set();
+    let tries = 0;
+    try {
+      for (const item of await all()) {
+        if (item.error) continue;
+        paint();
+        const result = await sendOne(item);
+        if (result === 'ok') {
+          await drop(item.uid);
+          sent.add(item.serviceId);
+          count.total = Math.max(0, count.total - 1);
+          paint();
+        } else if (result === 'login') {
+          waitLogin = true;
+          break;
+        } else if (result === 'retry') {
+          item.tries = (item.tries || 0) + 1;
+          tries = item.tries;
+          await put(item);
+          break;
+        } else {
+          item.error = result;
+          await put(item);
+        }
+      }
+    } catch {
+      tries = 3; // celular sem espaço ou banco local com problema: tenta de novo daqui a pouco
+    } finally {
+      running = false;
+    }
+    await refresh();
+    if (count.total - count.errors > 0 && !waitLogin) later(tries);
+    if (sent.size) window.dispatchEvent(new CustomEvent('fotos-enviadas', { detail: [...sent] }));
+  }
+
+  // Guarda a foto no celular e já começa a mandar. Sem como guardar (navegador sem IndexedDB),
+  // manda direto como antes.
+  async function add(serviceId, query, blob, info = {}) {
+    const item = { uid: newUid(), serviceId: Number(serviceId), query, blob, at: Date.now(), tries: 0, error: null, kind: info.kind || null, angle: info.angle || null };
+    try {
+      await put(item);
+    } catch {
+      return api(`/services/${serviceId}/photos?${query}`, { method: 'POST', raw: blob, type: 'image/jpeg' });
+    }
+    navigator.storage?.persist?.().catch(() => {});
+    count.total++;
+    paint();
+    flush();
+    return item;
+  }
+
+  // Fotos deste serviço que ainda estão só no celular (para aparecerem na tela com ⏳).
+  async function pending(serviceId) {
+    let list = [];
+    try {
+      list = (await all()).filter((i) => i.serviceId === Number(serviceId));
+    } catch {}
+    return list.map((i) => {
+      if (!urls.has(i.uid)) urls.set(i.uid, URL.createObjectURL(i.blob));
+      return { id: `q-${i.uid}`, uid: i.uid, kind: i.kind, angle: i.angle, url: urls.get(i.uid), pending: true, error: i.error };
+    });
+  }
+
+  async function explain() {
+    await refresh();
+    const { total, errors } = count;
+    if (!total) return;
+    const n = `${total} foto${total > 1 ? 's' : ''}`;
+    if (!errors) {
+      const again = await dialog({
+        title: '📤 Fotos guardadas no celular',
+        text: `${n} ainda não ${total > 1 ? 'chegaram' : 'chegou'} no sistema por causa do sinal.\nEstão guardadas neste celular e vão sozinhas quando o sinal melhorar. Pode continuar trabalhando.\n\nSó não feche o app de vez nem limpe os dados do navegador até elas irem.`,
+        ok: 'Tentar agora',
+        cancel: 'Fechar',
+      });
+      if (again) {
+        waitLogin = false;
+        flush();
+      }
+      return;
+    }
+    const bad = (await all()).filter((i) => i.error);
+    const pick = await dialog({
+      title: '⚠️ Foto não aceita',
+      text: `${bad.length} foto${bad.length > 1 ? 's' : ''} não ${bad.length > 1 ? 'foram aceitas' : 'foi aceita'} pelo sistema:\n${[...new Set(bad.map((i) => i.error))].join('\n')}`,
+      choices: ['Tentar de novo', `Apagar ${bad.length > 1 ? 'essas fotos' : 'essa foto'} do celular`],
+      cancel: 'Fechar',
+    });
+    if (pick === 0) {
+      for (const i of bad) await put({ ...i, error: null, tries: 0 });
+      waitLogin = false;
+      await refresh();
+      flush();
+    } else if (pick === 1 && (await ask('Apagar do celular? Elas não estão no sistema e vão se perder.', { ok: 'Apagar', cancel: 'Voltar', danger: true }))) {
+      for (const i of bad) await drop(i.uid);
+      await refresh();
+    }
+  }
+
+  const resume = () => {
+    waitLogin = false;
+    flush();
+  };
+  window.addEventListener('online', resume);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && resume());
+  if ('indexedDB' in window) refresh().then(() => count.total && flush());
+
+  return { add, pending, flush: resume, refresh };
+})();
+
+// Diminui a foto, lê lugar e hora (antes de diminuir, que apaga isso) e põe na fila.
+async function queueServicePhoto(serviceId, { kind, angle = null, blob = null, file = null }) {
+  const place = await photoPlace(file);
+  const image = blob || (await shrinkImage(file));
+  const query = `kind=${kind}${angle ? `&angle=${angle}` : ''}${place}`;
+  return photoQueue.add(serviceId, query, image, { kind, angle });
 }
 
 function pickPhoto() {
@@ -543,6 +769,7 @@ screens.login = async () => {
     try {
       await api('/login', { method: 'POST', body: formData(e.target) });
       await loadMe();
+      photoQueue.flush(); // fotos guardadas no celular que esperavam o login
       location.hash = state.shared ? '#/novo' : '#/servicos';
     } catch (err) {
       toast(err.message);
@@ -1195,6 +1422,8 @@ screens.servico = async (params, id) => {
   setScreen('Serviço', { tab: 'servicos', back: '#/servicos' });
   const s = await api(`/services/${id}`);
   setScreen(`Serviço ${numTag(s)}`.trim(), { tab: 'servicos', back: '#/servicos' });
+  // Fotos tiradas que ainda estão só neste celular (sinal fraco): aparecem com ⏳.
+  const waiting = has('fotos') ? await photoQueue.pending(id) : [];
   const owner = state.me.role === 'dono';
   const drivers = owner && s.status === 'pendente' ? await api('/users') : [];
   const voice = has('voz') && ['pendente', 'aberto'].includes(s.status) && (s.driver_id === state.me.id || (owner && s.driver_id)) && (await voiceEnabled());
@@ -1266,7 +1495,7 @@ screens.servico = async (params, id) => {
     ${has('fotos') ? `
     <div class="card">
       <h2>Fotos</h2>
-      ${photoGroups(s.photos || [])}
+      <div id="photo-groups">${photoGroups(s.photos || [], waiting)}</div>
       ${s.photos?.length ? `<div class="share-bar" hidden><span id="shareCount">Toque nas fotos para marcar</span>
         <div class="actions"><button type="button" class="secondary" id="shareAll">Marcar todas</button><button type="button" class="secondary" id="shareCancel">Cancelar</button><button type="button" id="shareSend" disabled>📤 Enviar</button></div></div>` : ''}
       <div class="actions">
@@ -1454,15 +1683,15 @@ screens.servico = async (params, id) => {
   view.querySelectorAll('[data-photo]').forEach((btn) => {
     btn.onclick = async () => {
       const kind = btn.dataset.photo;
-      const done = (s.photos || []).filter((p) => p.kind === kind).map((p) => p.angle);
+      const done = [...(s.photos || []), ...waiting].filter((p) => p.kind === kind).map((p) => p.angle);
       const saved = await guidedPhotos(id, kind, done);
-      if (saved) reload();
+      if (saved) afterPhotos();
     };
   });
   // Colar (Ctrl+V ou "Colar" do celular) ou escolher da galeria fotos do carro já tiradas.
-  const kindNow = () => ((s.photos || []).some((p) => p.kind === 'antes') ? 'depois' : 'antes');
+  const kindNow = () => ([...(s.photos || []), ...waiting].some((p) => p.kind === 'antes') ? 'depois' : 'antes');
   const pasteInto = async (files) => {
-    if (await pastePhotos(id, kindNow(), files)) reload();
+    if (await pastePhotos(id, kindNow(), files)) afterPhotos();
   };
   // (Ctrl+V direto na tela do serviço continua anexando o gate pass; fotos do carro são coladas na janela.)
   on('#pastePhotos', () => pasteInto([]));
@@ -1543,13 +1772,35 @@ screens.servico = async (params, id) => {
       if (photo && (await viewPhoto(photo, btn.dataset.label, canDelete))) reload();
     };
   });
-  view.querySelectorAll('[data-retake]').forEach((btn) => {
-    btn.onclick = async () => {
-      const [kind, angle] = btn.dataset.retake.split(':');
-      const saved = await guidedPhotos(id, kind, [], angle);
-      if (saved) reload();
-    };
-  });
+  const bindRetake = () =>
+    view.querySelectorAll('[data-retake]').forEach((btn) => {
+      btn.onclick = async () => {
+        const [kind, angle] = btn.dataset.retake.split(':');
+        const saved = await guidedPhotos(id, kind, [], angle);
+        if (saved) afterPhotos();
+      };
+    });
+  bindRetake();
+  // Depois de tirar fotos: recarrega a tela. Sem sinal não dá para recarregar, então só
+  // mostra as fotos novas (guardadas no celular, com ⏳) no lugar das que faltavam.
+  async function afterPhotos() {
+    try {
+      await reload();
+    } catch {
+      const zone = view.querySelector('#photo-groups');
+      if (!zone || !document.contains(zone)) return;
+      waiting.splice(0, waiting.length, ...(await photoQueue.pending(id)));
+      zone.innerHTML = photoGroups(s.photos || [], waiting);
+      bindRetake();
+      zone.querySelectorAll('[data-view]').forEach((btn) => {
+        btn.onclick = async () => {
+          const photo = (s.photos || []).find((p) => String(p.id) === btn.dataset.view);
+          const canDelete = owner || (s.status !== 'concluido' && s.status !== 'cancelado');
+          if (photo && (await viewPhoto(photo, btn.dataset.label, canDelete))) afterPhotos();
+        };
+      });
+    }
+  }
 
   const payForm = view.querySelector('#payForm');
   if (payForm) {
@@ -3757,10 +4008,14 @@ function carDrawing(angle, style = FRAME_STYLE) {
 }
 
 // Fotos do serviço separadas em antes/depois, com os 4 ângulos (e o que está faltando).
-function photoGroups(photos) {
+function photoGroups(photos, waiting = []) {
+  // As que estão só no celular entram depois das do sistema (são as mais novas).
+  photos = [...photos, ...waiting];
   if (!photos.length) return '<p class="sub">Nenhuma foto. São opcionais.</p>';
   const figure = (p, label) =>
-    `<figure><button type="button" class="photo-open" data-view="${p.id}" data-label="${esc(label)}"><img src="${p.url}" loading="lazy" alt="${esc(label)}"></button><figcaption>${esc(label)}</figcaption></figure>`;
+    p.pending
+      ? `<figure class="pending${p.error ? ' erro' : ''}"><img src="${p.url}" alt="${esc(label)}"><span class="pending-tag">${p.error ? '⚠️ Não enviada' : '⏳ No celular'}</span><figcaption>${esc(label)}</figcaption></figure>`
+      : `<figure><button type="button" class="photo-open" data-view="${p.id}" data-label="${esc(label)}"><img src="${p.url}" loading="lazy" alt="${esc(label)}"></button><figcaption>${esc(label)}</figcaption></figure>`;
   // Anexos: fotos que o ADM mandou ao Jay e escolheu para o serviço (ex.: a do carro). Vêm primeiro.
   const fromAdm = photos.filter((p) => p.origin === 'caixa');
   photos = photos.filter((p) => p.origin !== 'caixa');
@@ -3775,7 +4030,7 @@ function photoGroups(photos) {
         : `<figure class="missing"><button class="link" data-retake="${kind}:${angle}">${carDrawing(angle, 'linha')}<span>+ ${ANGLE_LABEL[angle].split(' (')[0]}</span></button></figure>`;
     });
     const extras = list.filter((p) => !ANGLES.includes(p.angle) || list.filter((x) => x.angle === p.angle).at(-1) !== p);
-    return `<h3>${PHOTO_KINDS[kind]}</h3><div class="photos">${slots.join('')}${extras.map((p) => figure(p, ANGLE_LABEL[p.angle] || 'Outra')).join('')}</div>`;
+    return `<h3>${PHOTO_KINDS[kind]}</h3><div class="photos">${slots.join('')}${extras.map((p) => figure(p, ANGLE_LABEL[p.angle] || (p.pending ? 'Foto' : 'Outra'))).join('')}</div>`;
   });
   const others = photos.filter((p) => p.kind !== 'antes' && p.kind !== 'depois');
   if (others.length) groups.push(`<h3>Outras</h3><div class="photos">${others.map((p) => figure(p, PHOTO_KINDS[p.kind])).join('')}</div>`);
@@ -3912,14 +4167,14 @@ function pastePhotos(serviceId, kind, initial = []) {
       for (const f of files) {
         save.textContent = `Salvando ${saved + 1} de ${files.length}…`;
         try {
-          await api(`/services/${serviceId}/photos?kind=${chosen}${await photoPlace(f)}`, { method: 'POST', raw: await shrinkImage(f), type: 'image/jpeg' });
+          await queueServicePhoto(serviceId, { kind: chosen, file: f });
           saved++;
         } catch (err) {
           toast(err.message);
           break;
         }
       }
-      if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} salva${saved === 1 ? '' : 's'}`);
+      if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} guardada${saved === 1 ? '' : 's'}`);
       done(saved);
     };
     document.addEventListener('keydown', onKey);
@@ -3937,8 +4192,9 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
   let index = 0;
   let saved = 0;
   hereNow(); // já pede o GPS (e a permissão) enquanto a câmera abre
+  // Guarda no celular (na hora) e a fila manda para o sistema quando der.
   const upload = async (blob, angle, file = null) => {
-    await api(`/services/${serviceId}/photos?kind=${kind}&angle=${angle}${await photoPlace(file)}`, { method: 'POST', raw: blob, type: 'image/jpeg' });
+    await queueServicePhoto(serviceId, { kind, angle, blob, file });
     saved++;
   };
 
@@ -3952,13 +4208,13 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
       const file = await pickPhoto();
       if (!file) break;
       try {
-        await upload(await shrinkImage(file), angle, file);
+        await upload(null, angle, file);
       } catch (err) {
         toast(err.message);
         break;
       }
     }
-    if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} salva${saved === 1 ? '' : 's'}`);
+    if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} guardada${saved === 1 ? '' : 's'}`);
     return saved;
   }
 
@@ -4064,14 +4320,14 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', PHOTO_QUALITY));
     overlay.classList.add('flash');
     setTimeout(() => overlay.classList.remove('flash'), 150);
     button('shoot').disabled = true;
-    status.textContent = 'Salvando…';
+    status.textContent = 'Guardando…';
     try {
       await upload(blob, angle);
-      status.textContent = `✅ ${ANGLE_LABEL[angle]} salva`;
+      status.textContent = `✅ ${ANGLE_LABEL[angle]} guardada`;
       if (onlyAngle) return finish();
       index++;
       show();
@@ -4092,9 +4348,20 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
   if (history.state?.scanner) history.back();
   stream.getTracks().forEach((t) => t.stop());
   overlay.remove();
-  if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} salva${saved === 1 ? '' : 's'}`);
+  if (saved) toast(`${saved} foto${saved === 1 ? '' : 's'} guardada${saved === 1 ? '' : 's'}`);
   return saved;
 }
+
+// A fila mandou fotos de um serviço que está aberto na tela: mostra a versão do sistema
+// (com carimbo). Não atrapalha quem está digitando, tirando foto ou com uma janela aberta.
+window.addEventListener('fotos-enviadas', (e) => {
+  const [name, id] = location.hash.slice(2).split('?')[0].split('/');
+  if (name !== 'servico' || !e.detail.includes(Number(id))) return;
+  const busy = document.querySelector('.dialog-back, .scanner, .photo-view, .viewer') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+  if (busy) return;
+  const y = scrollY;
+  screens.servico(new URLSearchParams(location.hash.split('?')[1] || ''), id).then(() => scrollTo(0, y)).catch(() => {});
+});
 
 // Abre o gate pass dentro do app. O app instalado no iPhone não leva o login para
 // outra aba, e o Chrome do Android baixa o PDF em vez de mostrar; aqui o PDF é
