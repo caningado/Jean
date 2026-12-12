@@ -275,7 +275,7 @@ const commands = [
       const existing = ctx.db.prepare('SELECT id FROM invoices WHERE service_id = ? ORDER BY id DESC LIMIT 1').get(service.id);
       const invoice = existing ? getInvoice(ctx, existing.id) : saveInvoice(ctx, { service, body: {}, userId: user.id });
       const link = publicLink(ctx, invoice);
-      const head = `🧾 Invoice ${invoice.number} do serviço #${service.id}${existing ? ' (já existia)' : ''}.`;
+      const head = `🧾 Invoice ${invoice.number} do serviço #${ctx.data.services.code(service)}${existing ? ' (já existia)' : ''}.`;
       if (!link) return `${head}\nAbra o serviço no painel e toque em *Invoice* para baixar ou mandar o PDF.`;
       return [head + '\nEncaminhe a mensagem abaixo para o cliente:', `Hi! Here is your invoice #${invoice.number} from ${getCompany(ctx).name}: ${link}\nThank you!`];
     },

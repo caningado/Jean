@@ -422,7 +422,7 @@ function alerts({ ctx, user }) {
   };
   if (clients.length) {
     const total = clients.reduce((sum, s) => sum + s.open_cents, 0);
-    out.push({ text: `💰 ${clients.length} cliente(s) devendo há mais de ${ctx.config.overdueDays} dias: ${formatMoney(total)}${names(clients, (s) => s.open_cents, (s) => s.company_name || s.contact_name || s.vehicle || `#${s.id}`)}`, href: '#/pendentes' });
+    out.push({ text: `💰 ${clients.length} cliente(s) devendo há mais de ${ctx.config.overdueDays} dias: ${formatMoney(total)}${names(clients, (s) => s.open_cents, (s) => s.company_name || s.contact_name || s.vehicle || `#${s.codigo}`)}`, href: '#/pendentes' });
   }
   if (insurers.length) {
     const total = insurers.reduce((sum, s) => sum + s.to_receive_cents, 0);
@@ -507,7 +507,7 @@ const commands = [
         if (s.open_cents) parts.push(`falta ${formatMoney(s.open_cents)}`);
         if (s.to_receive_cents) parts.push(`${s.payer || 'seguradora'} ${formatMoney(s.to_receive_cents)}`);
         const age = s.days === 0 ? 'hoje' : s.days === 1 ? 'há 1 dia' : `há ${s.days} dias`;
-        return `${s.overdue ? '⚠️ ' : ''}${user.role === 'dono' ? `#${s.id} ` : ''}${s.company_name ? `🏢 ${s.company_name}${s.contact_name && s.contact_name !== s.company_name ? ` (${s.contact_name})` : ''}` : s.contact_name || ''} – ${parts.join(', ')} (${age})`;
+        return `${s.overdue ? '⚠️ ' : ''}${user.role === 'dono' ? `#${s.codigo} ` : ''}${s.company_name ? `🏢 ${s.company_name}${s.contact_name && s.contact_name !== s.company_name ? ` (${s.contact_name})` : ''}` : s.contact_name || ''} – ${parts.join(', ')} (${age})`;
       });
       const late = list.filter((s) => s.overdue).length;
       const head = late ? `*Pendentes* (⚠️ ${late} atrasado(s), mais de ${ctx.config.overdueDays} dias)` : '*Pendentes*';
@@ -575,7 +575,7 @@ const commands = [
       if (!r.list.length) return `Nenhum pagamento recebido ${when} de serviços de dias anteriores. 👍`;
       const date = (iso) => new Intl.DateTimeFormat('pt-BR', { timeZone: ctx.config.timeZone, day: '2-digit', month: '2-digit' }).format(new Date(iso));
       const lines = r.list.map(
-        (p) => `• #${p.service_id} ${p.contact_name || p.vehicle || ''} (serviço de ${date(p.service_created_at)}) – ${formatMoney(p.amount_cents)} ${METHODS[p.method]}${p.payer ? ` (${p.payer})` : ''}${p.received_by_name ? ` – ${p.received_by_name}` : ''}`
+        (p) => `• #${ctx.data.services.code(p.service_id)} ${p.contact_name || p.vehicle || ''} (serviço de ${date(p.service_created_at)}) – ${formatMoney(p.amount_cents)} ${METHODS[p.method]}${p.payer ? ` (${p.payer})` : ''}${p.received_by_name ? ` – ${p.received_by_name}` : ''}`
       );
       const totals = Object.entries(r.by_method).map(([m, v]) => `  ${METHODS[m]}: ${formatMoney(v)}`);
       return [`*Recebidos ${when} de serviços anteriores*`, ...lines, '', '*Total por forma*', ...totals, `*Total: ${formatMoney(r.total_cents)}*`].join('\n');
@@ -616,7 +616,8 @@ function receivedEarlier(ctx, dia) {
        WHERE p.status = 'recebido' AND p.received_at >= ? AND p.received_at < ? AND s.created_at < ?
        ORDER BY p.received_at, p.id`
     )
-    .all(start, end, start);
+    .all(start, end, start)
+    .map((p) => ({ ...p, service_codigo: ctx.data.services.code(p.service_id) }));
   const byMethod = {};
   for (const p of list) byMethod[p.method] = (byMethod[p.method] || 0) + p.amount_cents;
   return { day, today, list, by_method: byMethod, total_cents: list.reduce((sum, p) => sum + p.amount_cents, 0) };
@@ -638,7 +639,8 @@ function toCheck(ctx) {
     .filter((p) => {
       const paid = day(p.received_at);
       return paid !== day(p.service_created_at) && (!p.service_completed_at || paid !== day(p.service_completed_at));
-    });
+    })
+    .map((p) => ({ ...p, service_codigo: ctx.data.services.code(p.service_id) }));
 }
 
 function routes(api, ctx) {

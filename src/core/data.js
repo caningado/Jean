@@ -1,8 +1,10 @@
 // Acesso aos dados do núcleo: equipe, contatos e serviços.
 import { normalizePhone, nowIso, formatPhone, formatMoney, dayFormatter } from '../lib/util.js';
 import { mapLink } from '../lib/validate.js';
+import { createCodigos } from '../lib/codigo.js';
 
-export function createCoreData(db, timeZone = 'America/New_York') {
+export function createCoreData(db, timeZone = 'America/New_York', codigoConfig = {}) {
+  const codigos = createCodigos(db, codigoConfig);
   const today = dayFormatter(timeZone);
   const contacts = {
     get(id) {
@@ -111,12 +113,15 @@ export function createCoreData(db, timeZone = 'America/New_York') {
   // A coluna scheduled_at só existe com o módulo agenda ligado.
   const hasScheduled = () => !!db.prepare("SELECT 1 FROM pragma_table_info('services') WHERE name = 'scheduled_at'").get();
 
+  // Todo serviço lido já vem com o código que as pessoas veem (campo "codigo").
+  const comCodigo = (s) => (s ? Object.assign(s, { codigo: codigos.rotulo(s) }) : s);
+
   const services = {
     onEvent(fn) {
       listeners.push(fn);
     },
     get(id) {
-      return db.prepare(`${SERVICE_SELECT} WHERE s.id = ?`).get(id);
+      return comCodigo(db.prepare(`${SERVICE_SELECT} WHERE s.id = ?`).get(id));
     },
     list({ status, driverId, contactId, since, until, doneSince, doneUntil, hideCancelled = false, hideQuotes = false, withQueue = false, noDriver = false, limit = 100 } = {}) {
       const where = [];
@@ -160,9 +165,10 @@ export function createCoreData(db, timeZone = 'America/New_York') {
         params.push(doneUntil);
       }
       const sql = `${SERVICE_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT ?`;
-      return db.prepare(sql).all(...params, limit);
+      return db.prepare(sql).all(...params, limit).map(comCodigo);
     },
     create(fields, by = null) {
+      const createdAt = nowIso();
       const info = db
         .prepare(
           `INSERT INTO services (driver_id, contact_id, pickup, dropoff, vehicle, plate, miles, price_cents, notes, status, created_at)
@@ -179,9 +185,10 @@ export function createCoreData(db, timeZone = 'America/New_York') {
           fields.price_cents ?? null,
           fields.notes ?? null,
           fields.status || 'aberto',
-          nowIso()
+          createdAt
         );
       const id = Number(info.lastInsertRowid);
+      codigos.registrar(id, createdAt);
       if (fields.driver_id) giveRef(id, fields.driver_id);
       const created = services.get(id);
       emit('novo', created, by);
@@ -226,16 +233,36 @@ export function createCoreData(db, timeZone = 'America/New_York') {
     setActive(userId, serviceId) {
       db.prepare('UPDATE users SET active_service_id = ? WHERE id = ?').run(serviceId, userId);
     },
-    // Número que a pessoa vê: o motorista vê o número do dia dele (1, 2, 3...); o ADM vê o número geral.
-    ref(s, user) {
-      return user && user.role !== 'dono' && s.driver_id === user.id && s.driver_seq ? s.driver_seq : s.id;
+    // Código do serviço que as pessoas (e as IAs) veem: embaralhado a partir de 2027, número antigo antes.
+    // O número de dentro (s.id) nunca deve sair para fora do sistema nos serviços com código.
+    code(s) {
+      return codigos.rotulo(s);
     },
-    // O motorista fala "abrir 3": é o 3 dele mais recente (de hoje, se houver).
+    // Do código (ou do número antigo) para o serviço. undefined se não achar.
+    find(ref) {
+      const id = codigos.numero(ref);
+      return id == null ? undefined : services.get(id);
+    },
+    // Para o painel e as rotas internas: aceita o código ou o número de dentro.
+    lookup(ref) {
+      return services.find(ref) || (/^\d+$/.test(String(ref ?? '').trim()) ? services.get(Number(ref)) : undefined);
+    },
+    // Número de dentro a partir do código (ou do número antigo). null se não reconhece.
+    idOf(ref) {
+      return codigos.numero(ref);
+    },
+    // Número que a pessoa vê: o motorista vê o número do dia dele (1, 2, 3...); o ADM vê o código do serviço.
+    ref(s, user) {
+      return user && user.role !== 'dono' && s.driver_id === user.id && s.driver_seq ? s.driver_seq : codigos.rotulo(s);
+    },
+    // O motorista fala "abrir 3": é o 3 dele mais recente (de hoje, se houver). Código também vale.
     byRef(user, n) {
-      if (user.role === 'dono') return services.get(n);
+      if (user.role === 'dono') return services.find(n);
+      const porCodigo = /[A-Z]/i.test(String(n)) ? services.find(n) : undefined;
+      if (porCodigo) return porCodigo.driver_id === user.id ? porCodigo : undefined;
       const row = db
         .prepare(`SELECT s.id FROM services s WHERE s.driver_id = ? AND ${DRIVER_SEQ} = ? ORDER BY s.driver_ref_day DESC, s.id DESC LIMIT 1`)
-        .get(user.id, n);
+        .get(user.id, Number(n));
       return row ? services.get(row.id) : undefined;
     },
     describe(s, user) {

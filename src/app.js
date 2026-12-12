@@ -86,7 +86,7 @@ export function createContext(config) {
   };
 
   for (const mod of loaded) migrate(db, mod.name, mod.migrations);
-  ctx.data = createCoreData(db, ctx.config.timeZone);
+  ctx.data = createCoreData(db, ctx.config.timeZone, ctx.config.codigo);
 
   for (const mod of loaded) {
     if (mod.commands) ctx.commands.push(...mod.commands);
@@ -115,6 +115,16 @@ export function createApp(ctx) {
     const user = userId && ctx.db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(userId);
     if (!user) return next(new HttpError(401, 'Faça login.'));
     req.user = user;
+    next();
+  });
+  // O painel chama /services/K7M4QX/... com o código do serviço: troca pelo número de dentro antes
+  // de chegar nas rotas. O número puro continua valendo aqui (chamadas internas do painel).
+  api.use((req, res, next) => {
+    const m = req.url.match(/^\/services\/([^/?#]+)/);
+    if (m) {
+      const id = ctx.data.services.find(decodeURIComponent(m[1]))?.id;
+      if (id != null) req.url = `/services/${id}${req.url.slice(m[0].length)}`;
+    }
     next();
   });
   for (const mod of ctx.loaded) mod.routes?.(api, ctx);

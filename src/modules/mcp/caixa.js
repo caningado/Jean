@@ -301,7 +301,7 @@ export function registerCaixaTools(server, ctx, user) {
             : `\n    PDF guardado, mas não consegui ler o texto (pode ser escaneado ou com senha). Peça ao dono para contar o que diz.`;
         } else if (r.type === 'document' && !r.file) pdf = '\n    (O arquivo não ficou guardado: chegou antes da atualização. Peça ao dono para mandar de novo.)';
         out.push(
-          `- [${r.id}] ${r.created_at} · ${KIND[r.type] || r.type}${r.done_at ? ` · já tratada${r.service_id ? ` (serviço #${r.service_id})` : ''}` : ''}: ${r.text || ''}${coords ? `\n    Mapa: ${mapLink(coords)}` : ''}${photo}${pdf}`
+          `- [${r.id}] ${r.created_at} · ${KIND[r.type] || r.type}${r.done_at ? ` · já tratada${r.service_id ? ` (serviço #${ctx.data.services.code(r.service_id)})` : ''}` : ''}: ${r.text || ''}${coords ? `\n    Mapa: ${mapLink(coords)}` : ''}${photo}${pdf}`
         );
       }
       return ok(out.join('\n'));
@@ -365,12 +365,12 @@ export function registerCaixaTools(server, ctx, user) {
         'Coloca o PDF da caixa de entrada no campo Gate pass do serviço (o mesmo do botão "Anexar gate pass" do painel). O sistema copia o arquivo sozinho: você não precisa abrir o PDF, então funciona também no chat por voz. Use quando o dono pedir, ou depois de criar o serviço a partir do PDF (pergunte antes). Um PDF por carro: confira pelo VIN ou pelo carro que é o serviço certo.',
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('Os números entre colchetes dos PDFs na caixa de entrada'),
-        numero_servico: z.number().int(),
+        numero_servico: z.union([z.string(), z.number().int()]).describe('Código do serviço (#), como aparece nas listas'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ ids, numero_servico }) => {
-      const s = ctx.data.services.get(numero_servico);
+      const s = ctx.data.services.find(numero_servico);
       if (!s) return { content: [{ type: 'text', text: `Não achei o serviço #${numero_servico}.` }], isError: true };
       if (!ctx.api.fotos?.saveDoc) return { content: [{ type: 'text', text: 'O módulo de fotos e gate pass está desligado.' }], isError: true };
       const out = [];
@@ -390,7 +390,7 @@ export function registerCaixaTools(server, ctx, user) {
         const docId = ctx.api.fotos.saveDoc({ serviceId: s.id, buffer: fs.readFileSync(file), mime: 'application/pdf', name, userId: user.id });
         ctx.db.prepare('UPDATE jay_inbox SET doc_id = ?, service_id = COALESCE(service_id, ?) WHERE id = ?').run(docId, s.id, id);
         added++;
-        out.unshift(`PDF [${id}] (${name}) colocado no gate pass do serviço #${s.id}.`);
+        out.unshift(`PDF [${id}] (${name}) colocado no gate pass do serviço #${s.codigo}.`);
       }
       if (added) logAction(ctx, user, s.id, 'anexar_pdf_caixa', { ids }, 'gatepass_anexado');
       return { content: [{ type: 'text', text: out.join(' ') }], isError: !added && !out.some((l) => /já estava/.test(l)) };
@@ -404,19 +404,21 @@ export function registerCaixaTools(server, ctx, user) {
       description: `Marca mensagens da caixa de entrada do Jay como tratadas. As fotos delas são apagadas ${TREATED_PHOTO_DAYS} dias depois (a que foi levada para o serviço continua no serviço). Informe o serviço criado com elas, se houver. Não leva fotos para o serviço: para isso use anexar_foto_caixa com a foto que o dono escolher.`,
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('Os números entre colchetes da caixa de entrada'),
-        numero_servico: z.number().int().optional(),
+        numero_servico: z.union([z.string(), z.number().int()]).describe('Código do serviço (#), como aparece nas listas').optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ ids, numero_servico }) => {
-      if (numero_servico && !ctx.data.services.get(numero_servico)) return { content: [{ type: 'text', text: `Não achei o serviço #${numero_servico}.` }], isError: true };
+    async ({ ids, numero_servico: codigo }) => {
+      const alvo = codigo != null && codigo !== '' ? ctx.data.services.find(codigo) : null;
+      if (codigo != null && codigo !== '' && !alvo) return { content: [{ type: 'text', text: `Não achei o serviço #${codigo}.` }], isError: true };
+      const numero_servico = alvo?.id ?? null;
       const mark = ctx.db.prepare('UPDATE jay_inbox SET done_at = COALESCE(done_at, ?), service_id = COALESCE(?, service_id) WHERE id = ?');
       let n = 0;
       for (const id of ids) n += Number(mark.run(nowIso(), numero_servico ?? null, id).changes);
       logAction(ctx, user, numero_servico ?? null, 'marcar_caixa_lida', { ids, numero_servico: numero_servico ?? null });
       const withPhoto = ctx.db.prepare(`SELECT COUNT(*) AS n FROM jay_inbox WHERE id IN (${ids.map(() => '?').join(',')}) AND file IS NOT NULL AND photo_id IS NULL`).get(...ids).n;
       const tip = numero_servico && withPhoto ? ` Tem ${withPhoto} foto(s) nessas mensagens: pergunte ao dono se alguma (ex.: a do carro) vai para o serviço e use anexar_foto_caixa só com as que ele escolher.` : '';
-      return ok(`${n} mensagem(ns) marcada(s) como tratada(s)${numero_servico ? ` no serviço #${numero_servico}` : ''}.${tip}`);
+      return ok(`${n} mensagem(ns) marcada(s) como tratada(s)${alvo ? ` no serviço #${alvo.codigo}` : ''}.${tip}`);
     }
   );
 
@@ -428,12 +430,12 @@ export function registerCaixaTools(server, ctx, user) {
         'Coloca no serviço SÓ a(s) foto(s) da caixa de entrada que o dono escolheu (normalmente a foto do carro, para o motorista saber qual é). Não anexe print de endereço nem foto que o dono não pediu. Antes, olhe as fotos com ver_foto_caixa, diga ao dono o que cada uma mostra e pergunte quais vão. O motorista vê a foto no serviço, no painel (nada é mandado a ele no WhatsApp).',
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('Os números entre colchetes das fotos escolhidas pelo dono'),
-        numero_servico: z.number().int(),
+        numero_servico: z.union([z.string(), z.number().int()]).describe('Código do serviço (#), como aparece nas listas'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ ids, numero_servico }) => {
-      const s = ctx.data.services.get(numero_servico);
+      const s = ctx.data.services.find(numero_servico);
       if (!s) return { content: [{ type: 'text', text: `Não achei o serviço #${numero_servico}.` }], isError: true };
       const found = ctx.db.prepare(`SELECT id, file, photo_id FROM jay_inbox WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
       const noPhoto = ids.filter((id) => !found.some((r) => r.id === id && r.file));
@@ -441,7 +443,7 @@ export function registerCaixaTools(server, ctx, user) {
       const photos = ctx.api.caixa.attachToService(ids, s.id, user);
       if (photos.length) logAction(ctx, user, s.id, 'anexar_foto_caixa', { ids, fotos: photos.length }, 'fotos_anexadas');
       const out = [];
-      if (photos.length) out.push(`${photos.length} foto(s) colocada(s) no serviço #${s.id}. O motorista vê no serviço, no painel.`);
+      if (photos.length) out.push(`${photos.length} foto(s) colocada(s) no serviço #${s.codigo}. O motorista vê no serviço, no painel.`);
       if (already.length) out.push(`Já estava(m) num serviço: ${already.map((id) => `[${id}]`).join(', ')}.`);
       if (noPhoto.length) out.push(`Sem foto guardada: ${noPhoto.map((id) => `[${id}]`).join(', ')}.`);
       return { content: [{ type: 'text', text: out.join(' ') || 'Nenhuma foto anexada.' }], isError: !photos.length && !already.length };
