@@ -51,10 +51,10 @@ const typePin = (base, pedido, pin, ip = '1.1.1.1', telefone = OWNER_PHONE) =>
     body: new URLSearchParams({ pedido, telefone, pin }),
   });
 
-async function connect(base) {
+async function connect(base, telefone = OWNER_PHONE, pin = '1234') {
   const { body: client } = await register(base);
   const { pedido, verifier } = await openLogin(base, client.client_id);
-  const login = await typePin(base, pedido, '1234');
+  const login = await typePin(base, pedido, pin, '1.1.1.1', telefone);
   assert.equal(login.status, 302);
   const back = new URL(login.headers.get('location'));
   assert.equal(back.origin + back.pathname, REDIRECT);
@@ -126,7 +126,7 @@ test('mcp: login com telefone e PIN do dono dá o crachá, e o Claude usa a ferr
   await mcpClient(t, base, fresh.access_token);
 });
 
-test('mcp: PIN errado não entra, motorista não conecta, e tem limite de tentativas', async (t) => {
+test('mcp: PIN errado não entra e tem limite de tentativas', async (t) => {
   const { base, ctx } = await startServer(t);
   const sent = [];
   ctx.send = async (phone, text) => sent.push({ phone, text });
@@ -141,11 +141,6 @@ test('mcp: PIN errado não entra, motorista não conecta, e tem limite de tentat
   assert.equal(wrong.status, 401);
   assert.match(await wrong.text(), /Telefone ou PIN errado/);
   assert.equal((await typePin(base, pedido, '1234', '1.1.1.1', '15085559999')).status, 401);
-  // Motorista com o PIN certo: não pode conectar o Claude.
-  const driver = await typePin(base, pedido, '5678', '3.3.3.3', DRIVER_PHONE);
-  assert.equal(driver.status, 403);
-  assert.match(await driver.text(), /Só o dono/);
-
   for (let i = 2; i < LIMITS.perIp.max; i++) await typePin(base, pedido, '9999');
   // Travado neste endereço, mesmo com o PIN certo.
   assert.equal((await typePin(base, pedido, '1234')).status, 429);
@@ -205,4 +200,48 @@ test('mcp: vem ligado mesmo com MODULES antigo, e MCP=off desliga', () => {
   assert.deepEqual(off.modules, ['vin']);
   assert.ok(loadConfig({ DATA_DIR: '/tmp/x', SESSION_SECRET: 's' }).modules.includes('mcp'));
   assert.equal(loadConfig({ DATA_DIR: '/tmp/x', SESSION_SECRET: 's', RENDER_EXTERNAL_URL: 'https://jean.onrender.com/' }).publicUrl, 'https://jean.onrender.com');
+});
+
+test('mcp: motorista conecta com o login dele e só vê as ferramentas e os serviços dele', async (t) => {
+  const { base, ctx } = await startServer(t);
+  ctx.send = async () => true;
+  const jorge = ctx.bot.findUser(DRIVER_PHONE);
+  ctx.db.prepare("INSERT INTO users (name, phone, role, pin_hash, created_at) VALUES ('Outro', '15085550122', 'motorista', ?, ?)").run(jorge.pin_hash, new Date().toISOString());
+  const outro = ctx.bot.findUser('15085550122');
+  const dele = ctx.data.services.create({ driver_id: jorge.id, pickup: '1 Main St, Orlando FL', vehicle: 'Honda Civic', price_cents: 15000, status: 'pendente' });
+  const doOutro = ctx.data.services.create({ driver_id: outro.id, pickup: '2 Main St, Orlando FL', vehicle: 'Toyota Camry', status: 'pendente' });
+
+  const { tokens } = await connect(base, DRIVER_PHONE, '5678');
+  const mcp = await mcpClient(t, base, tokens.access_token);
+  const names = (await mcp.listTools()).tools.map((x) => x.name).sort();
+  assert.deepEqual(names, ['atualizar_meu_status', 'meus_servicos', 'registrar_meu_pagamento', 'teste', 'ver_meu_servico']);
+  const call = async (name, args = {}) => {
+    const r = await mcp.callTool({ name, arguments: args });
+    return { text: r.content.map((c) => c.text).join('\n'), error: !!r.isError };
+  };
+  const lista = await call('meus_servicos');
+  assert.match(lista.text, /Honda Civic/);
+  assert.doesNotMatch(lista.text, /Camry/);
+  // Nunca o número de dentro do serviço.
+  assert.doesNotMatch(lista.text, new RegExp(`#${dele.id}\\b`));
+  assert.match(lista.text, /Nº 1 \(hoje\)/);
+  const ver = await call('ver_meu_servico', { numero: 1 });
+  assert.equal(ver.error, false, ver.text);
+  assert.match(ver.text, /Honda Civic/);
+  // O serviço do outro motorista não abre, nem pelo número do dia dele, nem pelo número de dentro.
+  for (const numero of [doOutro.id, String(doOutro.id), 2]) {
+    const tentativa = await call('ver_meu_servico', { numero });
+    assert.equal(tentativa.error, true);
+    assert.doesNotMatch(tentativa.text, /Camry/);
+  }
+  const mudou = await call('atualizar_meu_status', { numero: 1, acao: 'comecar' });
+  assert.equal(mudou.error, false, mudou.text);
+  assert.equal(ctx.data.services.get(dele.id).status, 'aberto');
+  assert.equal((await call('atualizar_meu_status', { numero: doOutro.id, acao: 'comecar' })).error, true);
+  assert.equal(ctx.data.services.get(doOutro.id).status, 'pendente');
+
+  // Motorista desativado perde o acesso na hora.
+  ctx.db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(jorge.id);
+  const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal(res.status, 401);
 });

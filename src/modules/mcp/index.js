@@ -1,6 +1,7 @@
 // Servidor MCP: liga o Claude (app do Claude, inclusive no celular e no modo voz) ao sistema.
 // Fica em /mcp, com o transporte "Streamable HTTP" do SDK oficial do MCP.
-// Só entra quem passou pelo login (OAuth com telefone e PIN do dono, veja oauth.js).
+// Só entra quem passou pelo login (OAuth com telefone e PIN do painel, veja oauth.js). O dono recebe as
+// ferramentas de dono; o motorista, só as dele (motorista.js), com os serviços dele.
 import express from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -8,6 +9,7 @@ import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelconte
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { nowIso } from '../../lib/util.js';
 import { registerTools } from './tools.js';
+import { registerDriverTools, INSTRUCTIONS_MOTORISTA } from './motorista.js';
 import { caixaMigrations, cleanTreatedPhotos, createCaixa, registerCaixaTools } from './caixa.js';
 import { migrations, createOAuthProvider, createLoginGuard, loginBodyParser, clientIp, owners } from './oauth.js';
 
@@ -35,9 +37,11 @@ export function baseUrl(ctx) {
 // Um servidor novo a cada pedido ("sem sessão"): nada fica guardado na memória entre um pedido
 // e outro, então funciona igual depois de cada deploy ou reinício do Render.
 export function createMcpServer(ctx, user) {
+  // Motorista: outro conjunto de ferramentas, só com os serviços dele (veja motorista.js).
+  const driver = user.role !== 'dono';
   const server = new McpServer(
     { name: 'towing-jj', title: 'Towing J&J', version: '0.1.0' },
-    { instructions: INSTRUCTIONS }
+    { instructions: driver ? INSTRUCTIONS_MOTORISTA : INSTRUCTIONS }
   );
 
   server.registerTool(
@@ -58,6 +62,10 @@ export function createMcpServer(ctx, user) {
     })
   );
 
+  if (driver) {
+    registerDriverTools(server, ctx, user);
+    return server;
+  }
   registerTools(server, ctx, user);
   registerCaixaTools(server, ctx, user);
   return server;

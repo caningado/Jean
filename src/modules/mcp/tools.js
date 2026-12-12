@@ -35,7 +35,7 @@ const hasColumn = (ctx, table, col) => !!ctx.db.prepare(`SELECT 1 FROM pragma_ta
 const STATUS_TEXT = { pendente: 'pendente', aberto: 'em andamento', concluido: 'entregue', cancelado: 'cancelado' };
 const STAGE_TEXT = { coletado: 'carro pego', entregando: 'indo entregar' };
 
-function statusText(s) {
+export function statusText(s) {
   if (s.status === 'pendente' && !s.driver_id) return 'pendente sem motorista (cotação)';
   if (s.status === 'pendente') return `na fila de ${s.driver_name}`;
   if (s.status === 'aberto' && s.stage && STAGE_TEXT[s.stage]) return `em andamento (${STAGE_TEXT[s.stage]})`;
@@ -48,7 +48,7 @@ function firmOf(ctx, s) {
   return ctx.api.servicos.firmName(firm);
 }
 
-function payInfo(ctx, s) {
+export function payInfo(ctx, s) {
   if (!ctx.api.pagamentos || s.status === 'cancelado') return null;
   const b = ctx.api.pagamentos.balance(s);
   const price = s.price_cents || 0;
@@ -58,7 +58,7 @@ function payInfo(ctx, s) {
   return { ...b, paid };
 }
 
-function payText(p, s) {
+export function payText(p, s) {
   if (!p) return '';
   if (s.price_cents == null) return 'sem preço';
   if (s.price_cents === 0) return 'grátis';
@@ -89,7 +89,7 @@ function line(ctx, s) {
     .join(' · ');
 }
 
-const ok = (text) => ({ content: [{ type: 'text', text }] });
+export const ok = (text) => ({ content: [{ type: 'text', text }] });
 // Serviço é pelo código que aparece nas listas (ex.: K7M4QX). Os antigos, de 2026, ainda têm número.
 const NUMERO = z.union([z.string(), z.number().int()]).describe('Código do serviço (#), exatamente como aparece nas listas (ex.: K7M4QX ou, nos antigos, 372)');
 
@@ -111,10 +111,10 @@ function photoSummary(ctx, photos) {
 
 const PHOTO_FILTER = { do_adm: (p) => p.origin === 'caixa', antes: (p) => p.kind === 'antes', depois: (p) => p.kind === 'depois', vin: (p) => p.kind === 'vin' };
 const MAX_PHOTOS = 6;
-const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
+export const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
 // Erros das regras (400, 404, 409...) voltam como texto para o Claude explicar ao dono.
-function safe(ctx, fn) {
+export function safe(ctx, fn) {
   return async (args) => {
     try {
       return await fn(args || {});

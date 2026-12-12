@@ -31,6 +31,15 @@ outro serviço. Por dentro o sistema continua contando 1, 2, 3... e volta do có
 chave secreta (`SERVICO_CHAVE`). O motorista continua vendo o número do dia dele (1, 2, 3...).
 Os serviços de 2026 ficam com o número de sempre. Código em [src/lib/codigo.js](src/lib/codigo.js).
 
+## Claude do motorista
+
+O motorista pode ligar o conector da Towing J&J na conta dele do Claude (a grátis serve: ela deixa
+ligar um conector). Ele entra com o mesmo telefone e PIN do painel e recebe só as ferramentas de
+motorista: `meus_servicos`, `ver_meu_servico`, `atualizar_meu_status` e `registrar_meu_pagamento`.
+Ele só enxerga os serviços dele, pelo número do dia (1, 2, 3...), e nunca o número de dentro.
+Desativou o motorista no painel, o Claude dele perde o acesso na hora. O dono continua com todas as
+ferramentas na conta dele.
+
 ## Comandos do robô (WhatsApp)
 
 | Mensagem | O que faz |
