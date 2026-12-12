@@ -56,7 +56,7 @@ export function cobrancaHeader(ctx, service, info) {
   const avisos = [];
   if (!info.afterCount) avisos.push('⚠️ Ainda sem fotos do depois.');
   if (!info.price_cents) avisos.push('⚠️ Serviço sem valor.');
-  return [`🏁 Serviço #${service.id} entregue (${who}).`, 'Fotos e texto prontos abaixo: é só encaminhar ao cliente.', ...avisos].join('\n');
+  return [`🏁 Serviço #${ctx.data.services.code(service)} entregue (${who}).`, 'Fotos e texto prontos abaixo: é só encaminhar ao cliente.', ...avisos].join('\n');
 }
 
 // Mais que isso, as outras ficam no link do texto.

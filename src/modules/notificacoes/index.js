@@ -35,7 +35,7 @@ function message(ctx, service, userId) {
   return {
     title: '🔔 Serviço novo',
     body: `#${ref}${who ? ` ${who}` : ''}${where}`.slice(0, 180),
-    url: `/#/servico/${service.id}`,
+    url: `/#/servico/${ctx.data.services.code(service)}`,
     tag: `servico-${service.id}`,
   };
 }

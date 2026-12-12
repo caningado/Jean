@@ -59,7 +59,7 @@ function describe(ctx, req) {
     `${user?.name || 'Alguém da equipe'} (${formatPhone(user?.phone || '')}) mandou:`,
     `"${req.text.slice(0, 1500)}"`,
     req.reason ? `Problema: ${req.reason}` : '',
-    service ? `Serviço aberto dele: #${service.id}${service.contact_name ? ` – ${service.contact_name}` : ''}` : '',
+    service ? `Serviço aberto dele: #${ctx.data.services.code(service)}${service.contact_name ? ` – ${service.contact_name}` : ''}` : '',
   ]
     .filter(Boolean)
     .join('\n');

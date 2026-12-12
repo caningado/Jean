@@ -94,7 +94,7 @@ export function renderStatement({ company, logo, account, data, today }) {
     doc.font('Helvetica').fontSize(8.5).fillColor(GRAY).text(`${g.services.length} service${g.services.length === 1 ? '' : 's'}`, R - 140, y + 7.5, { width: 130, align: 'right', lineBreak: false });
     y += 22;
     g.services.forEach((s, i) => {
-      const desc = [s.vehicle || `Service #${s.id}`, s.vin ? `VIN: ${s.vin}` : s.plate ? `Plate: ${s.plate}` : ''].filter(Boolean);
+      const desc = [s.vehicle || `Service #${s.codigo ?? s.id}`, s.vin ? `VIN: ${s.vin}` : s.plate ? `Plate: ${s.plate}` : ''].filter(Boolean);
       const h = 14 + desc.length * 11;
       need(h);
       if (i % 2 === 1) doc.rect(L, y, W, h).fill(SOFT);

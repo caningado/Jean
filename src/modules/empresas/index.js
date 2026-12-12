@@ -99,6 +99,7 @@ export function statementData(ctx, company, periodo = 'abertos') {
       const paid = ctx.api.pagamentos ? ctx.api.pagamentos.balance(s).received_cents : 0;
       return {
         id: s.id,
+        codigo: ctx.data.services.code(s.id),
         day: localDay(ctx, s.completed_at || s.created_at),
         requester: s.requester,
         requester_id: s.requester_id,
@@ -249,7 +250,7 @@ const commands = [
       const data = statementData(ctx, company);
       if (!data.count) return `${company.name} não deve nada. 👍`;
       const lines = [`*${company.name}* – deve ${money(data.due_cents)} (${data.count} serviço(s))`];
-      for (const g of data.groups) lines.push(`• ${g.requester}: ${money(g.due_cents)} (${g.services.map((s) => `#${s.id}`).join(', ')})`);
+      for (const g of data.groups) lines.push(`• ${g.requester}: ${money(g.due_cents)} (${g.services.map((s) => `#${s.codigo}`).join(', ')})`);
       const link = publicLink(ctx, company);
       if (link) lines.push('', 'Encaminhe para a empresa:', `Hi! Here is your statement from ${ctx.api.invoice.getCompany().name}: ${link}`);
       else lines.push('', 'O PDF está no painel: Contatos › 🏢 Empresas.');
@@ -382,7 +383,7 @@ function serviceDetail({ ctx, service }) {
 // Empresa que exige o VIN: não deixa fechar o serviço sem ele.
 function blockDone({ ctx, service }) {
   const c = service.contact_id ? ctx.api.empresas.forContact(service.contact_id) : null;
-  if (c?.requires_vin && !service.vin) return `🚫 A *${c.name}* exige o VIN. Coloque o VIN antes de fechar o serviço #${service.id}.`;
+  if (c?.requires_vin && !service.vin) return `🚫 A *${c.name}* exige o VIN. Coloque o VIN antes de fechar o serviço #${ctx.data.services.code(service)}.`;
   return null;
 }
 

@@ -22,6 +22,24 @@ Robô de WhatsApp para a equipe (dono + motoristas) e um painel que abre no celu
 - **Aviso da manhã**: todo dia às `AVISO_HORA` (padrão 8h) o dono recebe no WhatsApp o que precisa de atenção.
 - **Modular**: cada função é um módulo que pode ser ligado ou desligado. Veja [src/modules/README.md](src/modules/README.md) para criar novos.
 
+## Código do serviço
+
+Desde 1º/1/2027 o número do serviço não aparece para ninguém: no lugar dele sai um código embaralhado
+de 6 letras e números (ex.: `K7M4QX`), sem ordem. O próximo serviço não tem nada a ver com o anterior,
+então nem motorista, nem cliente, nem a IA conseguem contar quantos serviços a empresa faz ou adivinhar
+outro serviço. Por dentro o sistema continua contando 1, 2, 3... e volta do código para o número com a
+chave secreta (`SERVICO_CHAVE`). O motorista continua vendo o número do dia dele (1, 2, 3...).
+Os serviços de 2026 ficam com o número de sempre. Código em [src/lib/codigo.js](src/lib/codigo.js).
+
+## Claude do motorista
+
+O motorista pode ligar o conector da Towing J&J na conta dele do Claude (a grátis serve: ela deixa
+ligar um conector). Ele entra com o mesmo telefone e PIN do painel e recebe só as ferramentas de
+motorista: `meus_servicos`, `ver_meu_servico`, `atualizar_meu_status` e `registrar_meu_pagamento`.
+Ele só enxerga os serviços dele, pelo número do dia (1, 2, 3...), e nunca o número de dentro.
+Desativou o motorista no painel, o Claude dele perde o acesso na hora. O dono continua com todas as
+ferramentas na conta dele.
+
 ## Comandos do robô (WhatsApp)
 
 | Mensagem | O que faz |

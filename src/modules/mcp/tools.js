@@ -35,7 +35,7 @@ const hasColumn = (ctx, table, col) => !!ctx.db.prepare(`SELECT 1 FROM pragma_ta
 const STATUS_TEXT = { pendente: 'pendente', aberto: 'em andamento', concluido: 'entregue', cancelado: 'cancelado' };
 const STAGE_TEXT = { coletado: 'carro pego', entregando: 'indo entregar' };
 
-function statusText(s) {
+export function statusText(s) {
   if (s.status === 'pendente' && !s.driver_id) return 'pendente sem motorista (cotação)';
   if (s.status === 'pendente') return `na fila de ${s.driver_name}`;
   if (s.status === 'aberto' && s.stage && STAGE_TEXT[s.stage]) return `em andamento (${STAGE_TEXT[s.stage]})`;
@@ -48,7 +48,7 @@ function firmOf(ctx, s) {
   return ctx.api.servicos.firmName(firm);
 }
 
-function payInfo(ctx, s) {
+export function payInfo(ctx, s) {
   if (!ctx.api.pagamentos || s.status === 'cancelado') return null;
   const b = ctx.api.pagamentos.balance(s);
   const price = s.price_cents || 0;
@@ -58,7 +58,7 @@ function payInfo(ctx, s) {
   return { ...b, paid };
 }
 
-function payText(p, s) {
+export function payText(p, s) {
   if (!p) return '';
   if (s.price_cents == null) return 'sem preço';
   if (s.price_cents === 0) return 'grátis';
@@ -74,7 +74,7 @@ function payText(p, s) {
 function line(ctx, s) {
   const p = payInfo(ctx, s);
   return [
-    `#${s.id}`,
+    `#${ctx.data.services.code(s)}`,
     statusText(s),
     s.contact_name || 'sem cliente',
     s.vehicle,
@@ -89,7 +89,9 @@ function line(ctx, s) {
     .join(' · ');
 }
 
-const ok = (text) => ({ content: [{ type: 'text', text }] });
+export const ok = (text) => ({ content: [{ type: 'text', text }] });
+// Serviço é pelo código que aparece nas listas (ex.: K7M4QX). Os antigos, de 2026, ainda têm número.
+const NUMERO = z.union([z.string(), z.number().int()]).describe('Código do serviço (#), exatamente como aparece nas listas (ex.: K7M4QX ou, nos antigos, 372)');
 
 // Nome da foto para o Claude: "anexo (caixa do Jay)", "antes · frente", "VIN"...
 function photoLabel(ctx, p) {
@@ -109,10 +111,10 @@ function photoSummary(ctx, photos) {
 
 const PHOTO_FILTER = { do_adm: (p) => p.origin === 'caixa', antes: (p) => p.kind === 'antes', depois: (p) => p.kind === 'depois', vin: (p) => p.kind === 'vin' };
 const MAX_PHOTOS = 6;
-const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
+export const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
 // Erros das regras (400, 404, 409...) voltam como texto para o Claude explicar ao dono.
-function safe(ctx, fn) {
+export function safe(ctx, fn) {
   return async (args) => {
     try {
       return await fn(args || {});
@@ -128,7 +130,8 @@ function safe(ctx, fn) {
 }
 
 function getService(ctx, numero) {
-  const s = ctx.data.services.get(Number(numero));
+  // O dono (ou a IA) fala o código do serviço (ex.: K7M4QX); serviço antigo, de 2026, ainda vai pelo número.
+  const s = ctx.data.services.find(numero);
   if (!s) {
     const e = new Error(`Não achei o serviço #${numero}.`);
     e.status = 404;
@@ -290,7 +293,7 @@ export function registerTools(server, ctx, user) {
       logAction(ctx, user, s.id, 'criar_servico', { args: a }, 'criado_servico');
       if (vin) logAction(ctx, user, s.id, 'vin', { vin }, 'vin_salvo');
       s = data.services.get(s.id);
-      const lines = [`Serviço #${s.id} criado.`, line(ctx, s), ...nickLines];
+      const lines = [`Serviço #${ctx.data.services.code(s)} criado.`, line(ctx, s), ...nickLines];
       if (s.contact_phone && a.cliente_nome && simplify(s.contact_name) !== simplify(a.cliente_nome)) lines.push(`Atenção: esse telefone já era do cliente "${s.contact_name}"; o serviço ficou no nome dele.`);
       if (s.pickup) lines.push(`Retirada no mapa: ${mapLink(s.pickup)}`);
       if (s.dropoff) lines.push(`Entrega no mapa: ${mapLink(s.dropoff)}`);
@@ -344,13 +347,13 @@ export function registerTools(server, ctx, user) {
       title: 'Ver serviço',
       description:
         'Mostra todos os detalhes de um serviço, com link do Google Maps da retirada e da entrega. Quando o dono pedir o endereço, fale o endereço e mostre o link na tela como link clicável.',
-      inputSchema: { numero: z.number().int().describe('Número do serviço (#)') },
+      inputSchema: { numero: NUMERO },
       annotations: read,
     },
     safe(ctx, async ({ numero }) => {
       const s = getService(ctx, numero);
       const p = payInfo(ctx, s);
-      const out = [`Serviço #${s.id} · ${statusText(s)}`];
+      const out = [`Serviço #${ctx.data.services.code(s)} · ${statusText(s)}`];
       const firm = firmOf(ctx, s);
       if (firm) out.push(`Empresa: ${firm}`);
       if (s.contact_name) out.push(`Cliente: ${s.contact_name}${s.contact_phone ? ` · ${formatPhone(s.contact_phone)}` : ''}`);
@@ -396,7 +399,7 @@ export function registerTools(server, ctx, user) {
         title: 'Ver fotos do serviço',
         description: `Mostra as fotos guardadas no serviço (as que o dono mandou ao Jay para achar o carro, e as de antes, depois e VIN tiradas pelo motorista). Olhe as imagens para saber o carro, a placa, o VIN ou o estado do carro. Mostra no máximo ${MAX_PHOTOS} de cada vez, das mais novas para as mais antigas; use "tipo" ou "pular" para ver outras.`,
         inputSchema: {
-          numero: z.number().int().describe('Número do serviço (#)'),
+          numero: NUMERO,
           tipo: z.enum(['todas', 'do_adm', 'antes', 'depois', 'vin']).optional().describe('do_adm = fotos que o dono mandou ao Jay'),
           pular: z.number().int().min(0).optional().describe('Quantas das mais novas pular (para ver as mais antigas)'),
         },
@@ -406,9 +409,9 @@ export function registerTools(server, ctx, user) {
         const s = getService(ctx, numero);
         const all = ctx.api.fotos.list(s.id);
         const list = all.filter(PHOTO_FILTER[tipo] || (() => true)).reverse();
-        if (!list.length) return ok(all.length ? `O serviço #${s.id} não tem fotos desse tipo. Tem: ${photoSummary(ctx, all)}.` : `O serviço #${s.id} não tem fotos.`);
+        if (!list.length) return ok(all.length ? `O serviço #${ctx.data.services.code(s)} não tem fotos desse tipo. Tem: ${photoSummary(ctx, all)}.` : `O serviço #${ctx.data.services.code(s)} não tem fotos.`);
         const page = list.slice(pular, pular + MAX_PHOTOS);
-        if (!page.length) return ok(`Não há mais fotos. O serviço #${s.id} tem ${list.length} foto(s) desse tipo.`);
+        if (!page.length) return ok(`Não há mais fotos. O serviço #${ctx.data.services.code(s)} tem ${list.length} foto(s) desse tipo.`);
         const content = [];
         for (const p of page) {
           const file = ctx.api.fotos.fileOf(p);
@@ -418,7 +421,7 @@ export function registerTools(server, ctx, user) {
         }
         logAction(ctx, user, s.id, 'ver_fotos_servico', { tipo: tipo || 'todas', pular });
         const rest = list.length - pular - page.length;
-        content.push({ type: 'text', text: `Serviço #${s.id}: mostrando ${page.length} de ${list.length} foto(s).${rest > 0 ? ` Para ver as outras ${rest}, chame de novo com pular = ${pular + page.length}.` : ''}` });
+        content.push({ type: 'text', text: `Serviço #${ctx.data.services.code(s)}: mostrando ${page.length} de ${list.length} foto(s).${rest > 0 ? ` Para ver as outras ${rest}, chame de novo com pular = ${pular + page.length}.` : ''}` });
         return { content };
       })
     );
@@ -432,15 +435,15 @@ export function registerTools(server, ctx, user) {
         title: 'Texto de cobrança pronto',
         description:
           'Monta o texto pronto (em português) para o dono mandar ao cliente quando o serviço termina: link das fotos do depois, o carro, o valor (e quanto falta, se pagou uma parte) e o Zelle para receber. Mostre o texto exatamente como veio, para ele copiar. Não manda nada para ninguém.',
-        inputSchema: { numero: z.number().int().describe('Número do serviço (#)') },
+        inputSchema: { numero: NUMERO },
         annotations: read,
       },
       safe(ctx, async ({ numero }) => {
         const s = getService(ctx, numero);
         const info = cobrancaText(ctx, s);
         logAction(ctx, user, s.id, 'texto_cobranca', {});
-        const nota = s.status === 'concluido' ? '' : `\n(Atenção: o serviço #${s.id} ainda não foi entregue.)`;
-        return ok(`${cobrancaHeader(ctx, s, info).replace(/^🏁 Serviço #\d+ entregue/, `Serviço #${s.id}`)}${nota}\n\n${info.text}`);
+        const nota = s.status === 'concluido' ? '' : `\n(Atenção: o serviço #${ctx.data.services.code(s)} ainda não foi entregue.)`;
+        return ok(`${cobrancaHeader(ctx, s, info).replace(/^🏁 Serviço #\S+ entregue/, `Serviço #${ctx.data.services.code(s)}`)}${nota}\n\n${info.text}`);
       })
     );
   }
@@ -452,7 +455,7 @@ export function registerTools(server, ctx, user) {
       title: 'Atualizar situação do serviço',
       description: `Muda a situação do serviço: comecar, peguei_o_carro, indo_entregar, entregue (dá baixa como concluído) ou cancelado. ${CONFIRM} Para cancelar, pergunte o motivo. Se o cliente pagou na entrega, depois use marcar_pago.`,
       inputSchema: {
-        numero: z.number().int(),
+        numero: NUMERO,
         acao: z.enum(['comecar', 'peguei_o_carro', 'indo_entregar', 'entregue', 'cancelado']),
         motivo: z.string().optional().describe('Motivo do cancelamento'),
       },
@@ -477,7 +480,7 @@ export function registerTools(server, ctx, user) {
       if (ctx.has('voz')) logAction(ctx, user, s.id, 'atualizar_status', { acao, motivo: motivo || null });
       const updated = data.services.get(s.id);
       const notices = (result.notices || []).map((n) => (typeof n === 'string' ? n : n.text || JSON.stringify(n)));
-      return ok([`Serviço #${s.id}: ${statusText(updated)}.`, line(ctx, updated), ...notices].join('\n'));
+      return ok([`Serviço #${ctx.data.services.code(s)}: ${statusText(updated)}.`, line(ctx, updated), ...notices].join('\n'));
     })
   );
 
@@ -488,7 +491,7 @@ export function registerTools(server, ctx, user) {
       title: 'Registrar pagamento',
       description: `Registra o pagamento de um serviço. Sem valor, registra o que falta pagar. Formas: zelle, dinheiro, cartao, square (entra como cartão), cheque, brasil (cliente pagou no Brasil, ex.: pix; valor em dólar), seguradora (motor club; ponha o nome em pagador; fica "a receber"). ${CONFIRM}`,
       inputSchema: {
-        numero: z.number().int(),
+        numero: NUMERO,
         forma: z.enum(['zelle', 'dinheiro', 'cartao', 'square', 'cheque', 'brasil', 'seguradora']),
         valor: z.union([z.number(), z.string()]).optional().describe('Valor em dólares; sem valor = o que falta'),
         pagador: z.string().optional().describe('Nome da seguradora/motor club, quando for seguradora'),
@@ -516,7 +519,7 @@ export function registerTools(server, ctx, user) {
       await ctx.api.pagamentos.notify([{ service: s, payment }], user.id);
       logAction(ctx, user, s.id, 'marcar_pago', { valor: cents / 100, forma: a.forma, pagador: payer, confirmado_por: a.confirmado_por || null }, 'pagamento');
       const fresh = data.services.get(s.id);
-      return ok(`Pagamento de ${formatMoney(cents)} (${ctx.api.pagamentos.methods[method]}${payer ? `, ${payer}` : ''}) registrado no serviço #${s.id}${a.confirmado_por ? `, confirmado por ${a.confirmado_por}` : ''}. Situação do pagamento: ${payText(payInfo(ctx, fresh), fresh)}.`);
+      return ok(`Pagamento de ${formatMoney(cents)} (${ctx.api.pagamentos.methods[method]}${payer ? `, ${payer}` : ''}) registrado no serviço #${ctx.data.services.code(s)}${a.confirmado_por ? `, confirmado por ${a.confirmado_por}` : ''}. Situação do pagamento: ${payText(payInfo(ctx, fresh), fresh)}.`);
     })
   );
 
@@ -667,7 +670,7 @@ export function registerTools(server, ctx, user) {
       title: 'Alterar dados do serviço',
       description: `Altera dados de um serviço: VIN (ex.: lido da foto que o dono mandou), veículo, placa, retirada, destino, preço, observações ou cliente. Só mande os campos que mudam. ${CONFIRM}`,
       inputSchema: {
-        numero: z.number().int(),
+        numero: NUMERO,
         vin: z.string().optional(),
         vin_conferido: z.boolean().optional().describe('true só se o dono confirmou um VIN cujo dígito verificador não bateu'),
         veiculo: z.string().optional().describe('Ano, marca, modelo e cor, ex.: "2018 Honda Civic preto"'),
@@ -704,7 +707,7 @@ export function registerTools(server, ctx, user) {
       }
       if (changed.length) logAction(ctx, user, s.id, 'atualizar_servico', { args: a }, 'editado');
       const fresh = data.services.get(s.id);
-      return ok([`Serviço #${s.id} alterado.`, line(ctx, fresh), fresh.vin ? `VIN: ${fresh.vin}` : null].filter(Boolean).join('\n'));
+      return ok([`Serviço #${ctx.data.services.code(s)} alterado.`, line(ctx, fresh), fresh.vin ? `VIN: ${fresh.vin}` : null].filter(Boolean).join('\n'));
     })
   );
 
@@ -714,7 +717,7 @@ export function registerTools(server, ctx, user) {
     {
       title: 'Escolher motorista',
       description: `Escolhe quem faz o serviço: o nome do motorista, "eu" (o dono) ou "nenhum" (volta para pendente sem motorista). Serviço pendente entra na fila do motorista; em andamento troca de motorista. ${CONFIRM}`,
-      inputSchema: { numero: z.number().int(), motorista: z.string() },
+      inputSchema: { numero: NUMERO, motorista: z.string() },
       annotations: write,
     },
     safe(ctx, async ({ numero, motorista }) => {
@@ -726,7 +729,7 @@ export function registerTools(server, ctx, user) {
       else ctx.api.servicos.change(user, s, { driver_id: none ? null : driver.id });
       logAction(ctx, user, s.id, 'atribuir_motorista', { motorista: driver?.name || null }, 'motorista');
       const fresh = data.services.get(s.id);
-      return ok(`Serviço #${s.id}: ${statusText(fresh)}.`);
+      return ok(`Serviço #${ctx.data.services.code(s)}: ${statusText(fresh)}.`);
     })
   );
 
@@ -752,7 +755,7 @@ export function registerTools(server, ctx, user) {
       title: 'Agendar serviço',
       description: `Marca o dia e a hora de um serviço (o motorista recebe aviso 1 hora antes). Para tirar o agendamento, mande quando = "tirar". ${CONFIRM}`,
       inputSchema: {
-        numero: z.number().int(),
+        numero: NUMERO,
         quando: z.string().describe('"amanhã 9h", "24/11 14:30", "sexta 8am", AAAA-MM-DDTHH:MM ou "tirar"'),
       },
       annotations: write,
@@ -765,7 +768,7 @@ export function registerTools(server, ctx, user) {
       const iso = remove ? null : parseWhenArg(ctx, quando);
       ctx.api.agenda.set(s.id, iso);
       logAction(ctx, user, s.id, 'agendar_servico', { quando: iso }, 'agendado');
-      return ok(iso ? `Serviço #${s.id} agendado para ${ctx.api.agenda.format(iso)}. ${line(ctx, data.services.get(s.id))}` : `Agendamento do serviço #${s.id} tirado.`);
+      return ok(iso ? `Serviço #${ctx.data.services.code(s)} agendado para ${ctx.api.agenda.format(iso)}. ${line(ctx, data.services.get(s.id))}` : `Agendamento do serviço #${ctx.data.services.code(s)} tirado.`);
     })
   );
 
@@ -780,7 +783,7 @@ export function registerTools(server, ctx, user) {
     safe(ctx, async () => {
       const team = ctx.db.prepare("SELECT * FROM users WHERE active = 1 AND (role = 'motorista' OR drives = 1 OR id = ?) ORDER BY name").all(user.id);
       const out = team.map((u) => {
-        const busy = ctx.db.prepare("SELECT id FROM services WHERE driver_id = ? AND status = 'aberto' ORDER BY id").all(u.id).map((r) => `#${r.id}`);
+        const busy = ctx.db.prepare("SELECT id FROM services WHERE driver_id = ? AND status = 'aberto' ORDER BY id").all(u.id).map((r) => `#${ctx.data.services.code(r.id)}`);
         return `- ${u.name}${u.id === user.id ? ' (você)' : ''} · ${ctx.api.servicos.firmName(u.firm || 'jj')}${busy.length ? ` · em andamento: ${busy.join(', ')}` : ''}`;
       });
       return ok(out.join('\n'));

@@ -175,7 +175,7 @@ function saveServiceChange(ctx, user, service, body, motivoRaw = '') {
     updated = data.services.get(service.id);
   }
   if (cancelling && user.role !== 'dono' && ctx.send) {
-    const text = `❌ ${user.name} cancelou o serviço #${service.id}${service.contact_name ? ` (${service.contact_name})` : ''}.${motivo ? `\nMotivo: ${motivo}` : ''}`;
+    const text = `❌ ${user.name} cancelou o serviço #${ctx.data.services.code(service)}${service.contact_name ? ` (${service.contact_name})` : ''}.${motivo ? `\nMotivo: ${motivo}` : ''}`;
     for (const o of db.prepare("SELECT phone FROM users WHERE active = 1 AND role = 'dono'").all()) ctx.send(o.phone, text).catch(() => {});
   }
   if (service.status === 'pendente' && updated.status === 'aberto' && updated.driver_id) {
@@ -740,16 +740,16 @@ const commands = [
       }
       const list = ctx.data.services.list({ status: 'pendente', limit: 50 }).filter((s) => !s.driver_id).slice(0, 20);
       if (!list.length) return 'Nenhum serviço na fila. 👍';
-      const lines = list.map((s) => `• *#${s.id}* ${s.contact_name || 'Sem cliente'} – ${String(s.pickup || '').replace(/https?:\/\/\S+/g, 'local no mapa')}${s.vehicle ? ` (${s.vehicle})` : ''}`);
+      const lines = list.map((s) => `• *#${ctx.data.services.code(s)}* ${s.contact_name || 'Sem cliente'} – ${String(s.pickup || '').replace(/https?:\/\/\S+/g, 'local no mapa')}${s.vehicle ? ` (${s.vehicle})` : ''}`);
       return [`⏳ *Fila* (${list.length})`, ...lines, '', 'Para escolher o motorista, abra o serviço no painel.'].join('\n');
     },
   },
   {
     names: ['abrir', 'voltar'],
     blockable: true, // fica suspenso se o motorista está devendo a milhagem
-    help: '*abrir 12* – voltar a mexer no serviço #12',
+    help: '*abrir 12* – voltar a mexer no serviço #12 (ou pelo código, ex.: *abrir K7M4QX*)',
     run({ ctx, user, args }) {
-      const id = Number(String(args[0] || '').replace('#', ''));
+      const id = String(args[0] || '').replace('#', '').trim();
       const service = id && ctx.data.services.byRef(user, id);
       if (!canSee(user, service)) return 'Não achei esse serviço.';
       try {
@@ -1375,7 +1375,7 @@ function routes(api, ctx) {
     const services = rows.map((s) => {
       const b = pag ? pag.balance(s) : { received_cents: 0, to_receive_cents: 0, open_cents: s.price_cents || 0 };
       const methods = pag ? methodsOf.all(s.id).map((p) => p.payer || pag.methods[p.method] || p.method) : [];
-      return { ...s, ...b, methods: [...new Set(methods)] };
+      return { ...s, codigo: data.services.code(s), ...b, methods: [...new Set(methods)] };
     });
     const sum = (list, key) => list.reduce((t, s) => t + (s[key] || 0), 0);
     const paidPart = (s) => Math.min(s.received_cents, s.price_cents || 0);

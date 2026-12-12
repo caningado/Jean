@@ -96,7 +96,7 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
     if (i % 2 === 1) doc.rect(L, y, W, h).fill(SOFT);
     const ty = y + 7;
     doc.font('Helvetica').fontSize(9).fillColor(DARK).text(shortDate(s.day), cols[0].x, ty, { width: cols[0].w, lineBreak: false });
-    if (showIds) doc.fontSize(8).fillColor(GRAY).text(`#${s.id}`, cols[0].x, ty + 11, { width: cols[0].w, lineBreak: false });
+    if (showIds) doc.fontSize(8).fillColor(GRAY).text(`#${s.codigo ?? s.id}`, cols[0].x, ty + 11, { width: cols[0].w, lineBreak: false });
     doc.font(firm ? 'Helvetica' : 'Helvetica-Bold').fontSize(9).fillColor(DARK).text(who[0], cols[1].x, ty, { width: cols[1].w, lineBreak: false, ellipsis: true });
     if (who[1]) doc.font('Helvetica').fontSize(8).fillColor(GRAY).text(who[1], cols[1].x, ty + 11, { width: cols[1].w, lineBreak: false });
     doc.font('Helvetica').fontSize(9).fillColor(DARK).text(carText, cols[2].x, ty, { width: cols[2].w });
