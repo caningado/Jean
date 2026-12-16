@@ -159,6 +159,21 @@ export function findDriver(ctx, user, name) {
   );
 }
 
+// Clientes pelo telefone, nome ou apelido (usado por buscar_cliente e listar_servicos).
+function matchContacts(ctx, busca, max = 30) {
+  const digits = normalizePhone(busca);
+  if (digits.length >= 4 && digits.length >= String(busca).replace(/\s/g, '').length - 4) {
+    return ctx.db.prepare('SELECT * FROM contacts WHERE phone LIKE ? ORDER BY name LIMIT ?').all(`%${digits.slice(-10)}%`, max);
+  }
+  const nick = hasColumn(ctx, 'contacts', 'nickname');
+  const key = simplify(busca);
+  return ctx.db
+    .prepare('SELECT * FROM contacts ORDER BY name COLLATE NOCASE')
+    .all()
+    .filter((c) => simplify(c.name).includes(key) || (nick && c.nickname && simplify(c.nickname).includes(key)))
+    .slice(0, max);
+}
+
 const NONE = (v) => ['nenhum', 'ninguem', 'sem motorista', 'nao', 'none'].includes(simplify(v));
 
 function checkVinArg(ctx, vin, conferido) {
@@ -304,36 +319,75 @@ export function registerTools(server, ctx, user) {
     {
       title: 'Listar serviços',
       description:
-        'Lista os serviços de um dia (padrão: hoje). Cada serviço conta num dia só: o da entrega, ou o dia em que foi aberto se ainda não foi entregue. Use data = "todas" para ver sem filtro de data (os mais recentes). Situação: pendente, em_andamento, entregue, cancelado, pago, nao_pago (nao_pago = entregues que faltam receber; serviço não entregue não é dívida). Sem situação, mostra todos menos cancelados.',
+        'Lista os serviços de um dia (padrão: hoje). Cada serviço conta num dia só: o da entrega, ou o dia em que foi aberto se ainda não foi entregue. Use data = "todas" para ver sem filtro de data. Situação: pendente, em_andamento, entregue, cancelado, pago, nao_pago (nao_pago = entregues que faltam receber; serviço não entregue não é dívida). Sem situação, mostra todos menos cancelados. Para saber quanto um cliente deve, mande cliente (nome, apelido ou telefone) ou cliente_id com situacao = nao_pago: vem TUDO dele, de todas as datas, sem corte, com o total. Com situacao pago/nao_pago a lista nunca é cortada antes de filtrar, e sempre vem o total.',
       inputSchema: {
-        data: z.string().optional().describe('"hoje", "ontem", "amanhã", AAAA-MM-DD ou "todas"'),
+        data: z.string().optional().describe('"hoje", "ontem", "amanhã", AAAA-MM-DD ou "todas". Com cliente, o padrão é "todas"'),
         situacao: z.enum(['pendente', 'em_andamento', 'entregue', 'cancelado', 'pago', 'nao_pago']).optional(),
         motorista: z.string().optional().describe('Nome do motorista, ou "eu"'),
-        limite: z.number().int().min(1).max(200).optional(),
+        cliente: z.string().optional().describe('Nome, apelido ou telefone do cliente (ex.: "Edgar"); traz todos os clientes que batem'),
+        cliente_id: z.number().int().optional().describe('Id do cliente (de buscar_cliente)'),
+        limite: z.number().int().min(1).max(2000).optional(),
       },
       annotations: read,
     },
     safe(ctx, async (a) => {
-      const all = simplify(a.data) === 'todas';
+      const byClient = a.cliente_id != null || !!a.cliente?.trim();
+      const all = simplify(a.data) === 'todas' || (byClient && !a.data);
       const range = all ? null : dayRange(ctx, a.data);
       const status = STATUS_FILTER[a.situacao] || null;
       const driverId = a.motorista ? findDriver(ctx, user, a.motorista).id : null;
-      let list = data.services.list({
-        status,
-        driverId,
-        doneSince: range?.start,
-        doneUntil: range?.end,
-        hideCancelled: !status,
-        limit: all ? a.limite || 30 : 2000,
-      });
-      if (a.situacao === 'pago' || a.situacao === 'nao_pago') {
-        if (!ctx.api.pagamentos) return fail('O módulo de pagamentos está desligado.');
-        list = list.filter((s) => (a.situacao === 'pago' ? payInfo(ctx, s)?.paid === true : payInfo(ctx, s)?.paid === false));
+      const money = a.situacao === 'pago' || a.situacao === 'nao_pago';
+      if (money && !ctx.api.pagamentos) return fail('O módulo de pagamentos está desligado.');
+      // Quem filtra por cliente ou por pagamento precisa de tudo antes de filtrar: a lista cortada escondia
+      // serviços antigos não pagos (pedido do Caningado 16/12, conta do Edgar).
+      const wide = all && (byClient || money);
+      const query = (contactId) =>
+        data.services.list({
+          status,
+          driverId,
+          contactId,
+          doneSince: range?.start,
+          doneUntil: range?.end,
+          hideCancelled: !status,
+          limit: wide || !all ? 1000000 : a.limite || 30,
+        });
+      let contacts = null;
+      let list;
+      if (byClient) {
+        contacts = a.cliente_id != null ? [data.contacts.get(a.cliente_id)].filter(Boolean) : matchContacts(ctx, a.cliente, 1000);
+        if (!contacts.length) return ok(`Nenhum cliente achado para "${a.cliente_id ?? a.cliente}".`);
+        list = contacts.flatMap((c) => query(c.id)).sort((x, y) => y.id - x.id);
+      } else list = query(undefined);
+      if (money) list = list.filter((s) => (a.situacao === 'pago' ? payInfo(ctx, s)?.paid === true : payInfo(ctx, s)?.paid === false));
+      const matched = list;
+      const found = matched.length;
+      if (a.limite) list = list.slice(0, a.limite);
+      const who = contacts ? ` de ${contacts.length === 1 ? contacts[0].name : `"${a.cliente}"`}` : '';
+      const title = all ? (wide ? `Serviços${who} (todas as datas)` : 'Serviços mais recentes') : `Serviços${who} de ${range.day}`;
+      if (!found) return ok(`${title}: nenhum${a.situacao ? ` (${a.situacao.replace('_', ' ')})` : ''}.`);
+      const out = [`${title} (${found}${list.length < found ? `, mostrando ${list.length}` : ''}):`, ...list.map((s) => `- ${line(ctx, s)}`)];
+      if (contacts && contacts.length > 1) out.push(`Atenção: ${contacts.length} clientes batem com "${a.cliente}": ${contacts.map((c) => `${c.name} (id ${c.id})`).join(', ')}. Confira se são a mesma pessoa.`);
+      // Total sempre de todos os achados, mesmo se a lista mostrada foi cortada pelo limite.
+      if (money || byClient) {
+        const rows = matched;
+        const sum = (f) => rows.reduce((t, s) => t + (f(payInfo(ctx, s) || {}, s) || 0), 0);
+        if (a.situacao === 'nao_pago') {
+          const open = sum((p) => p.open_cents);
+          const ins = sum((p) => p.to_receive_cents);
+          out.push(`Total que falta receber: ${formatMoney(open)} em ${rows.length} serviço(s)${ins ? ` (mais ${formatMoney(ins)} a receber de seguradora)` : ''}.`);
+          const firms = {};
+          for (const s of rows) {
+            const f = firmOf(ctx, s) || 'sem empresa';
+            firms[f] = (firms[f] || 0) + (payInfo(ctx, s)?.open_cents || 0);
+          }
+          if (Object.keys(firms).length > 1) out.push(`Por empresa: ${Object.entries(firms).map(([f, c]) => `${f} ${formatMoney(c)}`).join(' · ')}.`);
+        } else if (a.situacao === 'pago') {
+          out.push(`Total recebido: ${formatMoney(sum((p) => p.received_cents))} em ${rows.length} serviço(s).`);
+        } else {
+          out.push(`Total dos preços: ${formatMoney(sum((_, s) => s.price_cents))} em ${rows.length} serviço(s).`);
+        }
       }
-      if (!all && a.limite) list = list.slice(0, a.limite);
-      const title = all ? 'Serviços mais recentes' : `Serviços de ${range.day}`;
-      if (!list.length) return ok(`${title}: nenhum${a.situacao ? ` (${a.situacao.replace('_', ' ')})` : ''}.`);
-      return ok([`${title} (${list.length}):`, ...list.map((s) => `- ${line(ctx, s)}`)].join('\n'));
+      return ok(out.join('\n'));
     })
   );
 
@@ -572,19 +626,8 @@ export function registerTools(server, ctx, user) {
       annotations: read,
     },
     safe(ctx, async ({ busca }) => {
-      const digits = normalizePhone(busca);
-      let rows;
+      const rows = matchContacts(ctx, busca, 30);
       const nick = hasColumn(ctx, 'contacts', 'nickname');
-      if (digits.length >= 4 && digits.length >= String(busca).replace(/\s/g, '').length - 4) {
-        rows = ctx.db.prepare('SELECT * FROM contacts WHERE phone LIKE ? ORDER BY name LIMIT 30').all(`%${digits.slice(-10)}%`);
-      } else {
-        const key = simplify(busca);
-        rows = ctx.db
-          .prepare(`SELECT * FROM contacts ORDER BY name COLLATE NOCASE`)
-          .all()
-          .filter((c) => simplify(c.name).includes(key) || (nick && c.nickname && simplify(c.nickname).includes(key)))
-          .slice(0, 30);
-      }
       if (!rows.length) return ok(`Nenhum cliente achado para "${busca}".`);
       const out = [`${rows.length} cliente(s) para "${busca}":`];
       for (const c of rows) {

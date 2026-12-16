@@ -459,3 +459,27 @@ test('mcp caixa de entrada: PDF do dono fica guardado e o Claude lê o texto', a
   assert.match(r2.text, /lido pelo Gemini/);
   assert.match(r2.text, /Tow order: 12 Main St, Orlando/);
 });
+
+test('mcp ferramentas: não pagos de um cliente vêm todos, sem corte, com total (conta do Edgar 16/12)', async (t) => {
+  const { ctx, call } = await setup(t);
+  const novo = (nome, tel, preco, i) =>
+    call('criar_servico', { cliente_nome: nome, cliente_telefone: tel, marca: 'Kia', modelo: 'Soul', retirada: `${i + 1} First St, Orlando FL`, destino: `${i + 1} Second St, Orlando FL`, preco, motorista: 'Jorge' });
+  // 3 antigos do Edgar, depois 40 de outro cliente: a lista "mais recentes" cortava os do Edgar.
+  for (let i = 0; i < 3; i++) await novo('Edgard Conti Jr', '4074123416', 120, i);
+  for (let i = 0; i < 40; i++) await novo('Outro Cliente', '4075550002', 100, 100 + i);
+  ctx.db.prepare("UPDATE services SET status = 'concluido', completed_at = created_at").run();
+
+  const geral = await call('listar_servicos', { data: 'todas', situacao: 'nao_pago' });
+  assert.equal(geral.error, false, geral.text);
+  assert.match(geral.text, /\(43\):/);
+  assert.match(geral.text, /#1 · entregue · Edgard/);
+  assert.match(geral.text, /Total que falta receber: \$4,360\.00 em 43 serviço/);
+
+  const edgar = await call('listar_servicos', { cliente: 'Edgar', situacao: 'nao_pago' });
+  assert.match(edgar.text, /Serviços de Edgard Conti Jr \(todas as datas\) \(3\):/);
+  assert.match(edgar.text, /Total que falta receber: \$360\.00 em 3 serviço/);
+  assert.doesNotMatch(edgar.text, /Outro Cliente/);
+
+  assert.match((await call('listar_servicos', { cliente: '407 412 3416', situacao: 'nao_pago' })).text, /\$360\.00/);
+  assert.match((await call('listar_servicos', { cliente: 'Ninguém Assim' })).text, /Nenhum cliente achado/);
+});
