@@ -1,6 +1,6 @@
 // Relatório do mês em PDF (em português): as mesmas abas da planilha, cada linha virando um bloco
 // fácil de ler no celular. É o que o motorista recebe no lugar do Excel.
-import { startDoc, drawLetterhead, drawFooter, sectionLabel, usd, RED, DARK, GRAY, LINE } from '../invoice/pdf.js';
+import { startDoc, pagedDoc, writePageNumbers, drawLetterhead, drawFooter, sectionLabel, usd, RED, DARK, GRAY, LINE } from '../invoice/pdf.js';
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 export const mesNome = (label) => (/^\d{4}-\d{2}$/.test(label) ? `${MESES[Number(label.slice(5, 7)) - 1]} de ${label.slice(0, 4)}` : 'todo o período');
@@ -22,24 +22,31 @@ function formatter(timeZone) {
 export function renderReport({ company, logo, sheets, label, person = null, skip = [], timeZone }) {
   const fmt = formatter(timeZone);
   const { doc, done } = startDoc(`Relatório ${label}${person ? ' ' + person : ''}`, company);
+  const spots = pagedDoc(doc);
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
   const BOTTOM = doc.page.height - 90;
 
-  let y = drawLetterhead(doc, company, logo);
-  doc.rect(L, y, W, 2).fill(RED);
-  y += 14;
-  doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('RELATÓRIO DO MÊS', L, y, { width: W });
-  y = doc.y + 4;
+  // Cabeçalho (logo, título, mês e motorista) igual em todas as páginas, com "Página X de N"
+  // à direita do mês (dono 18/12/2026).
   const sub = [mesNome(label)[0].toUpperCase() + mesNome(label).slice(1), person && `Motorista: ${person}`].filter(Boolean).join('  ·  ');
-  doc.font('Helvetica').fontSize(11).fillColor(GRAY).text(sub, L, y, { width: W });
-  y = doc.y + 16;
+  const top = () => {
+    let y = drawLetterhead(doc, company, logo);
+    doc.rect(L, y, W, 2).fill(RED);
+    y += 14;
+    doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('RELATÓRIO DO MÊS', L, y, { width: W });
+    y = doc.y + 4;
+    doc.font('Helvetica').fontSize(11).fillColor(GRAY).text(sub, L, y, { width: W - 130 });
+    spots.push({ y: y + 1, vx: R - 120, vw: 120 });
+    return doc.y + 16;
+  };
+  let y = top();
 
   const newPage = () => {
     drawFooter(doc, company, 'Relatório interno');
     doc.addPage();
-    return 50;
+    return top();
   };
 
   for (const sheet of sheets) {
@@ -95,6 +102,7 @@ export function renderReport({ company, logo, sheets, label, person = null, skip
     y += 12;
   }
   drawFooter(doc, company, 'Relatório interno');
+  writePageNumbers(doc, spots);
   doc.end();
   return done;
 }

@@ -229,3 +229,27 @@ export function drawFooter(doc, company, note = 'Thank you for your business!') 
     .text([company.name, company.phone, company.email].filter(Boolean).join('  ·  '), L, fy + 25, { width: W, align: 'center', lineBreak: false });
   doc.page.margins.bottom = bottom;
 }
+
+// PDFs de várias páginas: o cabeçalho se repete em todas e cada página ganha "Página X de N"
+// (pedido do dono 18/12/2026). Chame logo depois de startDoc; o cabeçalho de cada página guarda
+// onde vai o número com spots.push({ y, lx, lw, vx, vw }) e, antes de doc.end(),
+// writePageNumbers(doc, spots) escreve o número quando já se sabe o total.
+export function pagedDoc(doc) {
+  doc.options.bufferPages = true;
+  return [];
+}
+
+export function writePageNumbers(doc, spots, word = 'Página', of = 'de') {
+  const { start, count } = doc.bufferedPageRange();
+  for (let p = start; p < start + count; p++) {
+    const s = spots[p - start];
+    if (!s) continue;
+    doc.switchToPage(p);
+    const bottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    if (s.lw) doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(word, s.lx, s.y, { width: s.lw, lineBreak: false });
+    const value = s.lw ? `${p - start + 1} ${of} ${count}` : `${word} ${p - start + 1} ${of} ${count}`;
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(value, s.vx, s.y, { width: s.vw, align: 'right', lineBreak: false });
+    doc.page.margins.bottom = bottom;
+  }
+}

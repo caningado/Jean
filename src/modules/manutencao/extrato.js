@@ -1,5 +1,5 @@
 // Extrato mensal do caminhão em PDF (para o dono, em português): despesas, milhas e manutenção.
-import { startDoc, drawLetterhead, drawFooter, sectionLabel, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
+import { startDoc, pagedDoc, writePageNumbers, drawLetterhead, drawFooter, sectionLabel, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
 import { CATEGORIES } from '../despesas/index.js';
 import { withTires } from './pneus.js';
 
@@ -9,6 +9,7 @@ const milhas = (n) => `${Number(n || 0).toLocaleString('en-US')} mi`;
 
 export function renderTruckMonth({ company, logo, data }) {
   const { doc, done } = startDoc(`Despesas ${data.truck.name} ${data.mes}`, company);
+  const spots = pagedDoc(doc);
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
@@ -16,21 +17,27 @@ export function renderTruckMonth({ company, logo, data }) {
   const dia = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: data.timeZone, day: '2-digit', month: '2-digit' });
   const footer = `${data.truck.name} · ${mesNome(data.mes)}`;
 
-  let y = drawLetterhead(doc, company, logo);
-  doc.rect(L, y, W, 2).fill(RED);
-  y += 14;
-  doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('DESPESAS DO\nCAMINHÃO', L, y, { width: W - 250, lineGap: -2 });
-  let my = y + 2;
-  for (const [k, v] of [
-    ['Caminhão', `${data.truck.name}${data.truck.plate ? ` (${data.truck.plate})` : ''}`],
-    ['Mês', mesNome(data.mes)],
-    ['Motorista', data.truck.driver_name || '–'],
-  ]) {
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 80 });
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 150, my, { width: 150, align: 'right' });
-    my += 15;
-  }
-  y = Math.max(doc.y, my) + 18;
+  // Cabeçalho (logo, título e dados) igual em todas as páginas (dono 18/12/2026).
+  const top = () => {
+    let y = drawLetterhead(doc, company, logo);
+    doc.rect(L, y, W, 2).fill(RED);
+    y += 14;
+    doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('DESPESAS DO\nCAMINHÃO', L, y, { width: W - 250, lineGap: -2 });
+    let my = y + 2;
+    for (const [k, v] of [
+      ['Caminhão', `${data.truck.name}${data.truck.plate ? ` (${data.truck.plate})` : ''}`],
+      ['Mês', mesNome(data.mes)],
+      ['Motorista', data.truck.driver_name || '–'],
+    ]) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 80 });
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 150, my, { width: 150, align: 'right' });
+      my += 15;
+    }
+    // "Página X de N" embaixo dos dados, escrito no fim.
+    spots.push({ y: my, lx: R - 230, lw: 80, vx: R - 150, vw: 150 });
+    return Math.max(doc.y, my + 15) + 18;
+  };
+  let y = top();
 
   // Três números principais.
   const boxW = (W - 20) / 3;
@@ -51,7 +58,7 @@ export function renderTruckMonth({ company, logo, data }) {
     if (y + h > BOTTOM) {
       drawFooter(doc, company, footer);
       doc.addPage();
-      y = 50;
+      y = top();
     }
   };
   const tableHeader = (cols) => {
@@ -124,6 +131,7 @@ export function renderTruckMonth({ company, logo, data }) {
   }
 
   drawFooter(doc, company, footer);
+  writePageNumbers(doc, spots);
   doc.end();
   return done;
 }
