@@ -1,5 +1,5 @@
 // Lista de pendências em PDF (uso interno, em português): quem deve, quanto e de qual serviço.
-import { startDoc, drawLetterhead, drawFooter, amount, usd, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
+import { startDoc, pagedDoc, writePageNumbers, drawLetterhead, drawFooter, amount, usd, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
 import { formatPhone } from '../../lib/util.js';
 
 const shortDate = (day) => {
@@ -10,7 +10,7 @@ const shortDate = (day) => {
 // list: itens de pendingList com `day` (AAAA-MM-DD); showIds: só o ADM vê o nº do serviço.
 export function renderPendingList({ company, logo, list, today, search, showIds, picked = false }) {
   const { doc, done } = startDoc('Pendências', company);
-  doc.options.bufferPages = true;
+  const spots = pagedDoc(doc);
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
@@ -22,7 +22,6 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
   // (pedido do dono 18/12), com "Página X de N" embaixo do total.
   const firm = list.length && list.every((s) => s.company_id && s.company_id === list[0].company_id) ? list[0].company_name : null;
   const one = !firm && list.length && list.every((s) => s.contact_id && s.contact_id === list[0].contact_id) ? list[0] : null;
-  const pageLabelY = [];
   const top = () => {
     let y = drawLetterhead(doc, company, logo);
     doc.rect(L, y, W, 2).fill(RED);
@@ -50,7 +49,7 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
       my += 15;
     }
     // Espaço reservado para "Página X de N", escrito no fim (quando já se sabe o total).
-    pageLabelY.push(my);
+    spots.push({ y: my, lx: R - 230, lw: 100, vx: R - 130, vw: 130 });
     return Math.max(titleBottom, my + 15) + 16;
   };
   let y = top();
@@ -135,13 +134,7 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
   doc.text(usd(owed), R - 110, y + 10, { width: 100, align: 'right', lineBreak: false });
 
   drawFooter(doc, company, 'Pendências');
-  const { start, count } = doc.bufferedPageRange();
-  for (let p = start; p < start + count; p++) {
-    doc.switchToPage(p);
-    const ly = pageLabelY[p - start];
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text('Página', R - 230, ly, { width: 100, lineBreak: false });
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(`${p - start + 1} de ${count}`, R - 130, ly, { width: 130, align: 'right', lineBreak: false });
-  }
+  writePageNumbers(doc, spots);
   doc.end();
   return done;
 }

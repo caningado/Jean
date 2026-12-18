@@ -1,5 +1,5 @@
 // Extrato (statement) da empresa em PDF: serviços separados por solicitante, com total a pagar.
-import { startDoc, drawLetterhead, drawFooter, sectionLabel, longDate, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
+import { startDoc, pagedDoc, writePageNumbers, drawLetterhead, drawFooter, sectionLabel, longDate, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const shortDate = (day) => {
@@ -10,52 +10,59 @@ const shortDate = (day) => {
 // data = statementData(...) do módulo; account = empresa cliente; company = nossa empresa (cabeçalho).
 export function renderStatement({ company, logo, account, data, today }) {
   const { doc, done } = startDoc(`Statement - ${account.name}`, company);
+  const spots = pagedDoc(doc);
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
   const BOTTOM = doc.page.height - 80;
 
-  let y = drawLetterhead(doc, company, logo);
-  doc.rect(L, y, W, 2).fill(RED);
-  y += 14;
-  doc.font('Helvetica-Bold').fontSize(26).fillColor(DARK).text('STATEMENT', L, y);
-  const period =
-    data.periodo === 'abertos' ? 'All open items' : `${MONTHS[Number(data.periodo.slice(5, 7)) - 1]} ${data.periodo.slice(0, 4)}`;
-  let my = y + 2;
-  for (const [k, v] of [
-    ['Statement date', longDate(today)],
-    ['Period', period],
-    ['Services', String(data.count)],
-  ]) {
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 100 });
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 130, my, { width: 130, align: 'right' });
-    my += 15;
-  }
-  y = Math.max(doc.y, my) + 16;
+  // Cabeçalho (logo, STATEMENT, datas, Bill to e saldo) igual em todas as páginas (dono 18/12/2026).
+  const top = () => {
+    let y = drawLetterhead(doc, company, logo);
+    doc.rect(L, y, W, 2).fill(RED);
+    y += 14;
+    doc.font('Helvetica-Bold').fontSize(26).fillColor(DARK).text('STATEMENT', L, y);
+    const period =
+      data.periodo === 'abertos' ? 'All open items' : `${MONTHS[Number(data.periodo.slice(5, 7)) - 1]} ${data.periodo.slice(0, 4)}`;
+    let my = y + 2;
+    for (const [k, v] of [
+      ['Statement date', longDate(today)],
+      ['Period', period],
+      ['Services', String(data.count)],
+    ]) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 100 });
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 130, my, { width: 130, align: 'right' });
+      my += 15;
+    }
+    // "Page X of N" embaixo de Services, escrito no fim.
+    spots.push({ y: my, lx: R - 230, lw: 100, vx: R - 130, vw: 130 });
+    y = Math.max(doc.y, my + 15) + 16;
 
-  // Bill to | resumo
-  const colW = (W - 20) / 2;
-  sectionLabel(doc, 'BILL TO', L, y);
-  const bill = String(account.bill_to || account.name).split('\n').filter(Boolean);
-  doc.font('Helvetica-Bold').fontSize(10.5).fillColor(DARK).text(bill[0], L, y + 14, { width: colW });
-  doc.font('Helvetica').fontSize(9.5);
-  for (const line of bill.slice(1)) doc.text(line, { width: colW, lineGap: 1 });
-  const billBottom = doc.y;
+    // Bill to | resumo
+    const colW = (W - 20) / 2;
+    sectionLabel(doc, 'BILL TO', L, y);
+    const bill = String(account.bill_to || account.name).split('\n').filter(Boolean);
+    doc.font('Helvetica-Bold').fontSize(10.5).fillColor(DARK).text(bill[0], L, y + 14, { width: colW });
+    doc.font('Helvetica').fontSize(9.5);
+    for (const line of bill.slice(1)) doc.text(line, { width: colW, lineGap: 1 });
+    const billBottom = doc.y;
 
-  const bx = L + colW + 20;
-  doc.roundedRect(bx, y, colW, 74, 6).fillAndStroke(SOFT, LINE);
-  let sy = y + 10;
-  for (const [k, v] of [
-    ['Total services', usd(data.amount_cents)],
-    ['Payments received', data.paid_cents ? `- ${usd(data.paid_cents)}` : usd(0)],
-  ]) {
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, bx + 12, sy, { width: 120 });
-    doc.font('Helvetica').fontSize(9.5).fillColor(DARK).text(v, bx + colW - 112, sy, { width: 100, align: 'right' });
-    sy += 16;
-  }
-  doc.font('Helvetica-Bold').fontSize(12).fillColor(data.due_cents ? RED : '#15803D').text('BALANCE DUE', bx + 12, sy + 8, { width: 120 });
-  doc.text(usd(data.due_cents), bx + colW - 132, sy + 8, { width: 120, align: 'right' });
-  y = Math.max(billBottom, y + 74) + 20;
+    const bx = L + colW + 20;
+    doc.roundedRect(bx, y, colW, 74, 6).fillAndStroke(SOFT, LINE);
+    let sy = y + 10;
+    for (const [k, v] of [
+      ['Total services', usd(data.amount_cents)],
+      ['Payments received', data.paid_cents ? `- ${usd(data.paid_cents)}` : usd(0)],
+    ]) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, bx + 12, sy, { width: 120 });
+      doc.font('Helvetica').fontSize(9.5).fillColor(DARK).text(v, bx + colW - 112, sy, { width: 100, align: 'right' });
+      sy += 16;
+    }
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(data.due_cents ? RED : '#15803D').text('BALANCE DUE', bx + 12, sy + 8, { width: 120 });
+    doc.text(usd(data.due_cents), bx + colW - 132, sy + 8, { width: 120, align: 'right' });
+    return Math.max(billBottom, y + 74) + 20;
+  };
+  let y = top();
 
   // Tabela
   const cols = [
@@ -75,7 +82,7 @@ export function renderStatement({ company, logo, account, data, today }) {
   const newPage = (withHeader = true) => {
     drawFooter(doc, company, `Statement - ${account.name}`);
     doc.addPage();
-    y = 50;
+    y = top();
     if (withHeader) header();
   };
   const need = (h, withHeader = true) => {
@@ -136,6 +143,7 @@ export function renderStatement({ company, logo, account, data, today }) {
   }
 
   drawFooter(doc, company);
+  writePageNumbers(doc, spots, 'Page', 'of');
   doc.end();
   return done;
 }
