@@ -10,6 +10,7 @@ const shortDate = (day) => {
 // list: itens de pendingList com `day` (AAAA-MM-DD); showIds: só o ADM vê o nº do serviço.
 export function renderPendingList({ company, logo, list, today, search, showIds, picked = false }) {
   const { doc, done } = startDoc('Pendências', company);
+  doc.options.bufferPages = true;
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
@@ -17,34 +18,42 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
   const owed = list.reduce((t, s) => t + s.open_cents, 0);
   const insurers = list.reduce((t, s) => t + s.to_receive_cents, 0);
 
-  let y = drawLetterhead(doc, company, logo);
-  doc.rect(L, y, W, 2).fill(RED);
-  y += 14;
-  doc.font('Helvetica-Bold').fontSize(24).fillColor(DARK).text('PENDÊNCIAS', L, y);
-  // Um cliente só (ex.: busca pelo final do celular): o nome e o celular vão no título.
+  // Cabeçalho completo (logo, empresa, título, cliente, data/serviços/total) em TODAS as páginas
+  // (pedido do dono 18/12), com "Página X de N" embaixo do total.
   const firm = list.length && list.every((s) => s.company_id && s.company_id === list[0].company_id) ? list[0].company_name : null;
   const one = !firm && list.length && list.every((s) => s.contact_id && s.contact_id === list[0].contact_id) ? list[0] : null;
-  if (firm) {
-    doc.font('Helvetica-Bold').fontSize(12).fillColor(DARK).text(firm, L, doc.y + 2);
-  } else if (one) {
-    doc.font('Helvetica-Bold').fontSize(12).fillColor(DARK).text(one.contact_name || '', L, doc.y + 2);
-    if (one.contact_phone) doc.font('Helvetica').fontSize(10).fillColor(GRAY).text(formatPhone(one.contact_phone), L, doc.y + 1);
-  } else {
-    doc.font('Helvetica').fontSize(10).fillColor(GRAY).text(picked ? 'Serviços escolhidos' : search ? `Busca: "${search}"` : 'Todos os serviços com valor a receber', L, doc.y + 2);
-  }
-  const titleBottom = doc.y;
-  let my = y + 2;
-  for (const [k, v] of [
-    ['Data', shortDate(today)],
-    ['Serviços', String(list.length)],
-    ['Clientes devem', usd(owed)],
-    ...(insurers ? [['Seguradoras', usd(insurers)]] : []),
-  ]) {
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 100 });
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 130, my, { width: 130, align: 'right' });
-    my += 15;
-  }
-  y = Math.max(titleBottom, my) + 16;
+  const pageLabelY = [];
+  const top = () => {
+    let y = drawLetterhead(doc, company, logo);
+    doc.rect(L, y, W, 2).fill(RED);
+    y += 14;
+    doc.font('Helvetica-Bold').fontSize(24).fillColor(DARK).text('PENDÊNCIAS', L, y);
+    // Um cliente só (ex.: busca pelo final do celular): o nome e o celular vão no título.
+    if (firm) {
+      doc.font('Helvetica-Bold').fontSize(12).fillColor(DARK).text(firm, L, doc.y + 2);
+    } else if (one) {
+      doc.font('Helvetica-Bold').fontSize(12).fillColor(DARK).text(one.contact_name || '', L, doc.y + 2);
+      if (one.contact_phone) doc.font('Helvetica').fontSize(10).fillColor(GRAY).text(formatPhone(one.contact_phone), L, doc.y + 1);
+    } else {
+      doc.font('Helvetica').fontSize(10).fillColor(GRAY).text(picked ? 'Serviços escolhidos' : search ? `Busca: "${search}"` : 'Todos os serviços com valor a receber', L, doc.y + 2);
+    }
+    const titleBottom = doc.y;
+    let my = y + 2;
+    for (const [k, v] of [
+      ['Data', shortDate(today)],
+      ['Serviços', String(list.length)],
+      ['Clientes devem', usd(owed)],
+      ...(insurers ? [['Seguradoras', usd(insurers)]] : []),
+    ]) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 100 });
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 130, my, { width: 130, align: 'right' });
+      my += 15;
+    }
+    // Espaço reservado para "Página X de N", escrito no fim (quando já se sabe o total).
+    pageLabelY.push(my);
+    return Math.max(titleBottom, my + 15) + 16;
+  };
+  let y = top();
 
   const cols = [
     { title: 'DATA', x: L + 8, w: 46 },
@@ -64,7 +73,7 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
     if (y + h <= BOTTOM) return;
     drawFooter(doc, company, 'Pendências');
     doc.addPage();
-    y = 50;
+    y = top();
     if (withHeader) header();
   };
 
@@ -126,6 +135,13 @@ export function renderPendingList({ company, logo, list, today, search, showIds,
   doc.text(usd(owed), R - 110, y + 10, { width: 100, align: 'right', lineBreak: false });
 
   drawFooter(doc, company, 'Pendências');
+  const { start, count } = doc.bufferedPageRange();
+  for (let p = start; p < start + count; p++) {
+    doc.switchToPage(p);
+    const ly = pageLabelY[p - start];
+    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text('Página', R - 230, ly, { width: 100, lineBreak: false });
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(`${p - start + 1} de ${count}`, R - 130, ly, { width: 130, align: 'right', lineBreak: false });
+  }
   doc.end();
   return done;
 }
