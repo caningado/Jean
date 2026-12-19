@@ -2385,12 +2385,12 @@ async function cashCard(box) {
     box.innerHTML = owner ? '<div class="card"><h2>💵 Dinheiro em mãos</h2><p class="sub">Nenhum motorista com dinheiro ou cheque em mãos.</p></div>' : '';
     return;
   }
-  // Um cheque (ou dinheiro) só da mesma pessoa, recebido na mesma hora, para vários serviços aparece numa linha só.
+  // Um cheque (ou dinheiro) só da mesma pessoa, recebido no mesmo minuto, para vários serviços aparece numa linha só.
   for (const d of list) {
     const byKey = new Map();
     for (const p of d.payments) {
-      const key = `${p.method}|${p.received_at}|${p.contact_name || ''}`;
-      if (!byKey.has(key)) byKey.set(key, { key: byKey.size, method: p.method, received_at: p.received_at, contact_name: p.contact_name, amount_cents: 0, ids: [] });
+      const key = `${p.method}|${String(p.received_at).slice(0, 16)}|${p.contact_name || ''}`;
+      if (!byKey.has(key)) byKey.set(key, { method: p.method, received_at: p.received_at, contact_name: p.contact_name, amount_cents: 0, ids: [] });
       const g = byKey.get(key);
       g.amount_cents += p.amount_cents;
       g.ids.push(p.id);
@@ -2402,28 +2402,12 @@ async function cashCard(box) {
     .map(
       (d) => `<li><div class="row"><div><strong>${owner ? esc(d.name) : 'Com você'}</strong><div class="sub">${lastText(d)}</div>
           ${d.groups.length ? `<details><summary class="sub">Ver ${d.groups.length === 1 ? 'o pagamento' : `os ${d.groups.length} pagamentos`}</summary><ul class="sub">${d.groups
-            .map((g) => `<li>${esc(g.contact_name || '')} · ${METHODS[g.method]} ${money(g.amount_cents)}${g.ids.length > 1 ? ` (${g.ids.length} serviços)` : ''} · ${when(g.received_at)}${owner ? ` <button type="button" class="link small" data-mine="${d.driver_id}:${g.key}">Fui eu que recebi</button>` : ''}</li>`)
+            .map((g) => `<li>${esc(g.contact_name || '')} · ${METHODS[g.method]} ${money(g.amount_cents)}${g.ids.length > 1 ? ` (${g.ids.length} serviços)` : ''} · ${when(g.received_at)}</li>`)
             .join('')}</ul></details>` : ''}</div>
         <div class="right"><div class="big">${money(d.in_hand_cents)}</div>
           ${owner && d.in_hand_cents > 0 ? `<button class="secondary small" data-collect="${d.driver_id}">Recolhi</button>` : ''}</div></div></li>`
     )
     .join('')}</ul>${owner ? '<p class="sub">Toque em <strong>Recolhi</strong> quando pegar o dinheiro: o valor do motorista volta para zero.</p>' : ''}</div>`;
-  box.querySelectorAll('[data-mine]').forEach((b) => {
-    b.onclick = async () => {
-      const [driverId, key] = b.dataset.mine.split(':');
-      const d = list.find((x) => String(x.driver_id) === driverId);
-      const g = d.groups[Number(key)];
-      const what = `${METHODS[g.method]} de ${money(g.amount_cents)}${g.contact_name ? ` (${g.contact_name})` : ''}`;
-      if (!(await ask(`Foi você que recebeu o ${what}?\nEle sai do dinheiro em mãos de ${d.name}.`))) return;
-      try {
-        await api('/caixa/comigo', { method: 'POST', body: { payment_ids: g.ids } });
-        toast(`Tirado de ${d.name} ✅`);
-        cashCard(box);
-      } catch (err) {
-        toast(err.message);
-      }
-    };
-  });
   box.querySelectorAll('[data-collect]').forEach((b) => {
     b.onclick = async () => {
       const d = list.find((x) => String(x.driver_id) === b.dataset.collect);

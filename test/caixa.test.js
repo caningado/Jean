@@ -64,3 +64,22 @@ test('pagamento anotado pelo dono no serviço do motorista fica com o dono, não
   const owner = ctx.db.prepare('SELECT * FROM users WHERE phone = ?').get(OWNER_PHONE);
   assert.equal(ctx.db.prepare('SELECT received_by FROM payments WHERE service_id = ?').get(service.id).received_by, owner.id);
 });
+
+test('cheque único do Edgard (18/12) sai das mãos do motorista e fica com o dono', async () => {
+  const ctx = makeContext();
+  const driver = ctx.db.prepare('SELECT * FROM users WHERE phone = ?').get(DRIVER_PHONE);
+  const edgard = ctx.data.contacts.create({ name: 'Edgard Conti Jr' });
+  const outro = ctx.data.contacts.create({ name: 'Guilherme' });
+  const add = (contact, method, at) => {
+    const s = ctx.data.services.create({ pickup: '12 Main St, Framingham', price_cents: 12000, driver_id: driver.id, contact_id: contact.id });
+    ctx.db.prepare("INSERT INTO payments (service_id, amount_cents, method, status, received_by, created_at, received_at) VALUES (?, 12000, ?, 'recebido', ?, ?, ?)").run(s.id, method, driver.id, at, at);
+  };
+  add(edgard, 'cheque', '2026-12-18T19:30:00.000Z');
+  add(edgard, 'cheque', '2026-12-18T19:30:00.010Z');
+  add(outro, 'dinheiro', '2026-12-16T16:51:00.000Z');
+  const { migrate } = await import('../src/db.js');
+  const { default: pagamentos } = await import('../src/modules/pagamentos/index.js');
+  ctx.db.prepare('DELETE FROM _migrations WHERE id = ?').run(`pagamentos:${pagamentos.migrations.length}`);
+  migrate(ctx.db, 'pagamentos', pagamentos.migrations);
+  assert.equal(cashInHand(ctx, driver.id)[0].in_hand_cents, 12000); // só o dinheiro do Guilherme
+});
