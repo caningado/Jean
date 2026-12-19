@@ -133,10 +133,8 @@ export function balance(ctx, service) {
 
 function addPayment(ctx, { serviceId, amountCents, method, payer = null, userId }) {
   const status = method === 'seguradora' ? 'a_receber' : 'recebido';
-  // Quem recebe é o motorista do serviço: se o dono anota pelo painel o dinheiro que o
-  // motorista pegou, o dinheiro conta como estando com o motorista.
-  const service = ctx.db.prepare('SELECT driver_id FROM services WHERE id = ?').get(serviceId);
-  if (service?.driver_id) userId = service.driver_id;
+  // Quem anotou o pagamento é quem está com o dinheiro ou o cheque (dono 19/12): se o ADM
+  // anotou, fica com o ADM; se o motorista anotou, fica com o motorista.
   const now = nowIso();
   const info = ctx.db
     .prepare('INSERT INTO payments (service_id, amount_cents, method, status, payer, received_by, created_at, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -336,7 +334,7 @@ export async function squarePaid(ctx, payment) {
   if (!service) return null;
   // Entra o valor do serviço; a taxa do cartão fica com o Square.
   const amountCents = link.amount_cents;
-  const row = addPayment(ctx, { serviceId: service.id, amountCents, method: 'cartao', payer: 'Square' });
+  const row = addPayment(ctx, { serviceId: service.id, amountCents, method: 'cartao', payer: 'Square', userId: service.driver_id || null });
   ctx.db.prepare('UPDATE square_links SET payment_id = ? WHERE order_id = ?').run(row.id, payment.order_id);
   const left = balance(ctx, service).open_cents;
   const late = daysSince(service.completed_at || service.created_at);
@@ -764,6 +762,17 @@ function routes(api, ctx) {
   // Dinheiro em mãos: o dono vê todos os motoristas, o motorista só o dele.
   api.get('/caixa', (req, res) => {
     res.json(cashInHand(ctx, req.user.role === 'dono' ? null : req.user.id));
+  });
+
+  // Pagamentos que o próprio ADM recebeu, não o motorista: saem do dinheiro em mãos do motorista.
+  api.post('/caixa/comigo', (req, res) => {
+    if (req.user.role !== 'dono') throw new HttpError(403, 'Só o ADM pode fazer isso.');
+    const ids = [...new Set((req.body?.payment_ids || []).map(Number).filter(Boolean))].slice(0, 200);
+    if (!ids.length) throw new HttpError(400, 'Escolha os pagamentos.');
+    const info = ctx.db
+      .prepare(`UPDATE payments SET received_by = ? WHERE id IN (${ids.map(() => '?').join(', ')}) AND status = 'recebido' AND method IN (${IN_HAND.map(() => '?').join(', ')})`)
+      .run(req.user.id, ...ids, ...IN_HAND);
+    res.json({ count: info.changes });
   });
 
   // Dono pegou o dinheiro: sem valor, recolhe tudo (zera).

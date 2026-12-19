@@ -53,11 +53,14 @@ test('recolher sem nome pede o motorista', async () => {
   assert.match(reply, /Jorge \(\$100\.00\)/);
 });
 
-test('pagamento anotado pelo dono no serviço do motorista fica em mãos com o motorista', async () => {
+test('pagamento anotado pelo dono no serviço do motorista fica com o dono, não com o motorista', async () => {
   const ctx = makeContext();
   const driver = ctx.db.prepare('SELECT * FROM users WHERE phone = ?').get(DRIVER_PHONE);
   const service = ctx.data.services.create({ pickup: '12 Main St, Framingham', price_cents: 20000, driver_id: driver.id });
   await chat(ctx, OWNER_PHONE, `abrir ${service.id}`);
   await chat(ctx, OWNER_PHONE, 'pago 120 dinheiro');
-  assert.equal(cashInHand(ctx, driver.id)[0].in_hand_cents, 12000);
+  assert.equal(cashInHand(ctx, driver.id)[0].in_hand_cents, 0);
+  // Quem anotou foi o dono: o dinheiro está com ele.
+  const owner = ctx.db.prepare('SELECT * FROM users WHERE phone = ?').get(OWNER_PHONE);
+  assert.equal(ctx.db.prepare('SELECT received_by FROM payments WHERE service_id = ?').get(service.id).received_by, owner.id);
 });
