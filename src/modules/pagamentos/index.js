@@ -93,6 +93,13 @@ const migrations = [
      SELECT id, service_id, amount_cents, fee_cents, link_id, url, order_id, payment_id, created_at FROM square_links_old;
    DROP TABLE square_links_old;
    CREATE INDEX square_links_order ON square_links(order_id);`,
+  // Cheque único do Edgard Conti Jr (18/12/2026): o dono anotou e recebeu, mas a regra antiga
+  // pôs nas mãos da TOWING VIP. Passa para o dono (dono 19/12).
+  `UPDATE payments SET received_by = (SELECT id FROM users WHERE role = 'dono' ORDER BY id LIMIT 1)
+   WHERE method = 'cheque' AND status = 'recebido' AND received_at >= '2026-12-18' AND received_at < '2026-12-20'
+     AND received_by IN (SELECT id FROM users WHERE role = 'motorista')
+     AND service_id IN (SELECT s.id FROM services s JOIN contacts c ON c.id = s.contact_id WHERE c.name LIKE 'Edgard Conti%')
+     AND EXISTS (SELECT 1 FROM users WHERE role = 'dono');`,
 ];
 
 // Formas de pagamento que ficam na mão do motorista até ele entregar ao dono.
@@ -131,13 +138,11 @@ export function balance(ctx, service) {
   };
 }
 
-function addPayment(ctx, { serviceId, amountCents, method, payer = null, userId }) {
+function addPayment(ctx, { serviceId, amountCents, method, payer = null, userId, at = null }) {
   const status = method === 'seguradora' ? 'a_receber' : 'recebido';
-  // Quem recebe é o motorista do serviço: se o dono anota pelo painel o dinheiro que o
-  // motorista pegou, o dinheiro conta como estando com o motorista.
-  const service = ctx.db.prepare('SELECT driver_id FROM services WHERE id = ?').get(serviceId);
-  if (service?.driver_id) userId = service.driver_id;
-  const now = nowIso();
+  // Quem anotou o pagamento é quem está com o dinheiro ou o cheque (dono 19/12): se o ADM
+  // anotou, fica com o ADM; se o motorista anotou, fica com o motorista.
+  const now = at || nowIso();
   const info = ctx.db
     .prepare('INSERT INTO payments (service_id, amount_cents, method, status, payer, received_by, created_at, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(serviceId, amountCents, method, status, payer, status === 'recebido' ? userId : null, now, status === 'recebido' ? now : null);
@@ -336,7 +341,7 @@ export async function squarePaid(ctx, payment) {
   if (!service) return null;
   // Entra o valor do serviço; a taxa do cartão fica com o Square.
   const amountCents = link.amount_cents;
-  const row = addPayment(ctx, { serviceId: service.id, amountCents, method: 'cartao', payer: 'Square' });
+  const row = addPayment(ctx, { serviceId: service.id, amountCents, method: 'cartao', payer: 'Square', userId: service.driver_id || null });
   ctx.db.prepare('UPDATE square_links SET payment_id = ? WHERE order_id = ?').run(row.id, payment.order_id);
   const left = balance(ctx, service).open_cents;
   const late = daysSince(service.completed_at || service.created_at);
@@ -693,11 +698,13 @@ function routes(api, ctx) {
       if (left > owed) throw new HttpError(400, `O valor é maior do que falta nesses serviços (${formatMoney(owed)}).`);
     }
     const done = [];
+    // Mesma hora em todos: um pagamento só (ex.: um cheque para vários serviços) aparece numa linha.
+    const at = nowIso();
     for (const { service, open } of services) {
       if (left <= 0) break;
       const pay = Math.min(open, left);
       left -= pay;
-      done.push({ ...addPayment(ctx, { serviceId: service.id, amountCents: pay, method, userId: req.user.id }), quitado: pay === open, service });
+      done.push({ ...addPayment(ctx, { serviceId: service.id, amountCents: pay, method, userId: req.user.id, at }), quitado: pay === open, service });
     }
     await notifyPayments(ctx, done.map(({ service, ...payment }) => ({ service, payment })), req.user.id);
     res.status(201).json({
