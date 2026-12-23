@@ -17,6 +17,7 @@ const INSTRUCTIONS = `Sistema do guincho Towing J&J (empresa nos EUA; o dono tam
 Regras:
 - Antes de criar ou alterar qualquer coisa (serviço, situação, pagamento, motorista, apelido), leia os dados para o dono e só chame a ferramenta depois que ele confirmar.
 - Antes de criar serviço, use buscar_cliente para não duplicar cliente. Se vierem vários com o mesmo nome, leia telefone, último carro e endereços e pergunte qual é.
+- Nome de cliente errado no cadastro: use renomear_cliente (muda em todos os serviços dele). Serviço aberto no cliente errado: use atualizar_servico com o cliente_id certo, sem criar outro serviço.
 - Quando faltar dado obrigatório, pergunte ao dono. Não invente endereço, telefone, preço nem VIN.
 - Para o preço, use calcular_preco (milhas pelo Google Maps e sugestão pelo que o dono já cobrou) e leia a sugestão para ele; o preço final é o que o dono disser.
 - Endereços com apelido: o dono fala lugares pelo apelido (ex.: "GR2", "Ribas", "Luan"). Procure com enderecos_com_apelido; na retirada e no destino pode mandar o apelido direto. Se não achar, pergunte o endereço e ofereça salvar com salvar_endereco_apelido.

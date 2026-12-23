@@ -35,7 +35,7 @@ const events = (ctx, id) => ctx.db.prepare('SELECT action, source FROM service_e
 test('mcp ferramentas: lista tudo e não tem ferramenta de apagar', async (t) => {
   const { client } = await setup(t);
   const names = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['agenda', 'agendar_servico', 'anexar_foto_caixa', 'anexar_pdf_caixa', 'apelido_cliente', 'atribuir_motorista', 'atualizar_servico', 'atualizar_status', 'buscar_cliente', 'caixa_de_entrada', 'calcular_preco', 'criar_servico', 'enderecos_com_apelido', 'equipe', 'listar_servicos', 'marcar_caixa_lida', 'marcar_pago', 'salvar_endereco_apelido', 'teste', 'texto_cobranca', 'ver_arquivo_caixa', 'ver_foto_caixa', 'ver_fotos_servico', 'ver_servico']);
+  assert.deepEqual(names, ['agenda', 'agendar_servico', 'anexar_foto_caixa', 'anexar_pdf_caixa', 'apelido_cliente', 'atribuir_motorista', 'atualizar_servico', 'atualizar_status', 'buscar_cliente', 'caixa_de_entrada', 'calcular_preco', 'criar_servico', 'enderecos_com_apelido', 'equipe', 'listar_servicos', 'marcar_caixa_lida', 'marcar_pago', 'renomear_cliente', 'salvar_endereco_apelido', 'teste', 'texto_cobranca', 'ver_arquivo_caixa', 'ver_foto_caixa', 'ver_fotos_servico', 'ver_servico']);
   assert.ok(!names.some((n) => /apagar|delete|excluir/.test(n)));
 });
 
@@ -143,6 +143,25 @@ test('mcp ferramentas: buscar cliente por nome, telefone e apelido; vários com 
   assert.match((await call('apelido_cliente', { cliente_id: souza.id, apelido: 'Luan mecânico' })).text, /gravado/);
   const byNick = await call('buscar_cliente', { busca: 'mecanico' });
   assert.match(byNick.text, /Luan Souza \("Luan mecânico"\)/);
+});
+
+test('mcp ferramentas: muda o nome do cliente em todos os serviços dele, sem mexer no resto do cadastro', async (t) => {
+  const { ctx, call } = await setup(t);
+  await call('criar_servico', { cliente_nome: 'Marcio', cliente_telefone: '4075550003', marca: 'Ford', modelo: 'Transit', retirada: '1 First St, Orlando FL', destino: '2 Second St, Orlando FL', preco: 180, motorista: 'Jorge' });
+  const c = ctx.data.contacts.byPhone('4075550003');
+  await call('apelido_cliente', { cliente_id: c.id, apelido: 'Jo' });
+  const r = await call('renomear_cliente', { cliente_id: c.id, nome: '  Marcos   de Lima ' });
+  assert.equal(r.error, false, r.text);
+  assert.match(r.text, /de Marcio para Marcos de Lima/);
+  assert.deepEqual({ ...ctx.data.contacts.get(c.id) }, { ...c, name: 'Marcos de Lima', nickname: 'Jo' });
+  const s = ctx.db.prepare('SELECT id FROM services').get();
+  assert.match((await call('ver_servico', { numero: s.id })).text, /Marcos de Lima/);
+  const log = ctx.db.prepare("SELECT details FROM mcp_actions WHERE tool = 'renomear_cliente'").get();
+  assert.deepEqual(JSON.parse(log.details), { cliente_id: c.id, antes: 'Marcio', depois: 'Marcos de Lima' });
+  // Nome inválido ou cliente que não existe: não muda nada.
+  assert.equal((await call('renomear_cliente', { cliente_id: c.id, nome: '123' })).error, true);
+  assert.equal((await call('renomear_cliente', { cliente_id: 99999, nome: 'Maria Souza' })).error, true);
+  assert.equal(ctx.data.contacts.get(c.id).name, 'Marcos de Lima');
 });
 
 test('mcp caixa de entrada: guarda cópia do que o dono manda ao Jay, o Jay responde igual, e o Claude lê', async (t) => {

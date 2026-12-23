@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { z } from 'zod';
 import { formatMoney, formatPhone, normalizePhone, simplify, nowIso } from '../../lib/util.js';
-import { mapLink } from '../../lib/validate.js';
+import { mapLink, checkName } from '../../lib/validate.js';
 import { routeLines } from '../../lib/rotas.js';
 import { zonedMidnight } from '../planilha/index.js';
 import { applyAction } from '../voz/index.js';
@@ -657,6 +657,27 @@ export function registerTools(server, ctx, user) {
       ctx.db.prepare('UPDATE contacts SET nickname = ? WHERE id = ?').run(value, c.id);
       logAction(ctx, user, null, 'apelido_cliente', { cliente_id: c.id, apelido: value });
       return ok(value ? `Apelido "${value}" gravado para ${c.name}.` : `Apelido de ${c.name} apagado.`);
+    })
+  );
+
+  // Corrigir o nome no cadastro (pedido do Jean 23/12). Mesma regra do painel; o nome novo aparece
+  // em todos os serviços e invoices desse cliente. O nome antigo fica guardado no registro mcp_actions.
+  server.registerTool(
+    'renomear_cliente',
+    {
+      title: 'Mudar o nome do cliente',
+      description: `Muda o nome no cadastro do cliente (ex.: "Luan" vira "Luan Souza"). Vale para TODOS os serviços dele, os antigos também. Só use quando a pessoa é a mesma e o nome está errado; se um serviço foi aberto no cliente errado, troque o cliente do serviço com atualizar_servico (cliente_id). ${CONFIRM}`,
+      inputSchema: { cliente_id: z.number().int().describe('Id do cliente (de buscar_cliente)'), nome: z.string().describe('Nome novo, completo') },
+      annotations: write,
+    },
+    safe(ctx, async ({ cliente_id, nome }) => {
+      const c = data.contacts.get(cliente_id);
+      if (!c) return fail('Cliente não encontrado.');
+      const name = checkName(nome);
+      if (name === c.name) return ok(`O cliente já está com o nome ${name}.`);
+      data.contacts.update(c.id, { name });
+      logAction(ctx, user, null, 'renomear_cliente', { cliente_id: c.id, antes: c.name, depois: name });
+      return ok(`Nome do cliente alterado: de ${c.name || 'sem nome'} para ${name}.`);
     })
   );
 
