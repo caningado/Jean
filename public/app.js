@@ -2385,11 +2385,25 @@ async function cashCard(box) {
     box.innerHTML = owner ? '<div class="card"><h2>💵 Dinheiro em mãos</h2><p class="sub">Nenhum motorista com dinheiro ou cheque em mãos.</p></div>' : '';
     return;
   }
+  // Um cheque (ou dinheiro) só da mesma pessoa, recebido no mesmo minuto, para vários serviços aparece numa linha só.
+  for (const d of list) {
+    const byKey = new Map();
+    for (const p of d.payments) {
+      const key = `${p.method}|${String(p.received_at).slice(0, 16)}|${p.contact_name || ''}`;
+      if (!byKey.has(key)) byKey.set(key, { method: p.method, received_at: p.received_at, contact_name: p.contact_name, amount_cents: 0, ids: [] });
+      const g = byKey.get(key);
+      g.amount_cents += p.amount_cents;
+      g.ids.push(p.id);
+    }
+    d.groups = [...byKey.values()];
+  }
   const lastText = (d) => (d.last_collection ? `Último recolhimento: ${when(d.last_collection.created_at)} (${money(d.last_collection.amount_cents)})` : 'Ainda não recolhido');
   box.innerHTML = `<div class="card cash"><h2>💵 Dinheiro em mãos</h2><ul class="list">${list
     .map(
       (d) => `<li><div class="row"><div><strong>${owner ? esc(d.name) : 'Com você'}</strong><div class="sub">${lastText(d)}</div>
-          ${d.payments.length ? `<details><summary class="sub">Ver ${d.payments.length === 1 ? "o pagamento" : `os ${d.payments.length} pagamentos`}</summary><ul class="sub">${d.payments.map((p) => `<li>${numTag(p.service_id)}${esc(p.contact_name || '')} · ${METHODS[p.method]} ${money(p.amount_cents)} · ${when(p.received_at)}</li>`).join('')}</ul></details>` : ''}</div>
+          ${d.groups.length ? `<details><summary class="sub">Ver ${d.groups.length === 1 ? 'o pagamento' : `os ${d.groups.length} pagamentos`}</summary><ul class="sub">${d.groups
+            .map((g) => `<li>${esc(g.contact_name || '')} · ${METHODS[g.method]} ${money(g.amount_cents)}${g.ids.length > 1 ? ` (${g.ids.length} serviços)` : ''} · ${when(g.received_at)}</li>`)
+            .join('')}</ul></details>` : ''}</div>
         <div class="right"><div class="big">${money(d.in_hand_cents)}</div>
           ${owner && d.in_hand_cents > 0 ? `<button class="secondary small" data-collect="${d.driver_id}">Recolhi</button>` : ''}</div></div></li>`
     )

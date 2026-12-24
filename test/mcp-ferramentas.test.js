@@ -105,7 +105,7 @@ test('mcp ferramentas: status, pagamento, VIN, motorista, ver e listar', async (
 
   const pago = await call('marcar_pago', { numero: id, forma: 'zelle', confirmado_por: 'eu' });
   assert.match(pago.text, /\$150\.00 \(Zelle\).*confirmado por eu.*pago/);
-  assert.equal(ctx.db.prepare('SELECT received_by FROM payments').get().received_by, driver.id);
+  assert.equal(ctx.db.prepare('SELECT received_by FROM payments').get().received_by, owner.id); // quem anotou (o dono) fica com o pagamento
   assert.match((await call('marcar_pago', { numero: id, forma: 'dinheiro' })).text, /não tem nada faltando/);
 
   const ver = await call('ver_servico', { numero: id });
