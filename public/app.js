@@ -4311,26 +4311,16 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
     const angle = queue[index];
     return angle?.startsWith('lateral') ? 'landscape' : angle === 'frente' || angle === 'traseira' ? 'portrait' : null;
   };
-  let fullscreen = false;
+  // Sem tela cheia (dono 23/12): ela mostrava o aviso "para sair da tela cheia..." por cima da
+  // câmera e travava o motorista. Só gira sozinho onde o celular deixa (app instalado); no resto,
+  // o aviso na tela pede para virar, mas o botão de tirar foto nunca fica bloqueado.
+  const fullscreen = false;
   const lockOrientation = async () => {
     const want = wanted();
     try {
       if (!want) return screen.orientation?.unlock?.();
-      // App instalado já gira sem tela cheia. Só pede tela cheia se precisar: senão o Android
-      // mostra "Para sair da tela cheia..." por cima do botão de tirar foto.
-      try {
-        return await screen.orientation.lock(want);
-      } catch {}
-      // Frente e traseira (em pé): não vale a tela cheia só para travar, o celular já está em pé.
-      if (want === 'portrait') return;
-      if (!document.fullscreenElement && overlay.requestFullscreen) {
-        await overlay.requestFullscreen({ navigationUI: 'hide' });
-        fullscreen = true;
-      }
-      await screen.orientation?.lock?.(want);
-    } catch {
-      // Sem suporte (iPhone): o aviso na tela pede para virar o celular.
-    }
+      await screen.orientation.lock(want);
+    } catch {}
   };
   const checkTurn = () => {
     const want = wanted();
@@ -4338,7 +4328,6 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
     turnHint.hidden = !wrong;
     turnHint.className = `turn-hint ${want === 'landscape' ? 'to-landscape' : 'to-portrait'}`;
     turnHint.querySelector('strong').textContent = want === 'landscape' ? 'Deite o celular para fotografar a lateral' : 'Coloque o celular em pé para fotografar';
-    button('shoot').classList.toggle('waiting', Boolean(wrong));
   };
   landscapeQuery.addEventListener('change', checkTurn);
 
@@ -4365,7 +4354,6 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
   };
   button('shoot').onclick = async () => {
     if (!video.videoWidth || button('shoot').disabled) return;
-    if (!turnHint.hidden) return toast(turnHint.textContent.trim().replace('📱', '').trim());
     const angle = queue[index];
     const at = new Date();
     const canvas = document.createElement('canvas');

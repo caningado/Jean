@@ -1,6 +1,6 @@
 // Guarda a "casca" do app para abrir rápido, mesmo com sinal fraco.
 // Os dados (/api) sempre vêm do servidor.
-const CACHE = 'guincho-v150';
+const CACHE = 'guincho-v151';
 const SHELL = ['/', '/index.html', '/manutencao.html', '/app.js', '/style.css', '/icon.svg', '/manifest.webmanifest'];
 // Usados na hora da foto: ficam guardados para a câmera não esperar o sinal (se faltar um, não trava a instalação).
 const PHOTO_FILES = ['/vendor/exifr.mjs', '/carros/carro-frente.png', '/carros/carro-lateral.png', '/carros/carro-traseira.png'];
