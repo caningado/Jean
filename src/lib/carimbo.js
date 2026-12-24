@@ -1,6 +1,7 @@
 // Carimbo nas fotos do carro: data, hora, endereço e coordenadas escritos numa faixa
 // no pé da foto, como as câmeras com marca d'água (pedido do Caningado 15/11).
 // A foto original fica guardada sem mexer; o carimbo vai numa cópia.
+import { Worker } from 'node:worker_threads';
 import exifr from 'exifr';
 import { Jimp, loadFont, measureText, measureTextHeight } from 'jimp';
 import { SANS_16_WHITE, SANS_32_WHITE } from 'jimp/fonts';
@@ -93,4 +94,45 @@ export async function stampPhoto(buffer, lines) {
     y += heights[i];
   });
   return image.getBuffer('image/jpeg', { quality: 85 });
+}
+
+// Mesmo carimbo, mas feito no worker (outra linha): o servidor continua respondendo os
+// celulares enquanto carimba. Sem worker (erro ao abrir), carimba aqui mesmo.
+let worker = null;
+let nextJob = 0;
+const jobs = new Map();
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker(new URL('./carimbo-worker.js', import.meta.url));
+  worker.unref();
+  worker.on('message', ({ id, out, error }) => {
+    const job = jobs.get(id);
+    if (!job) return;
+    jobs.delete(id);
+    if (!jobs.size) worker?.unref();
+    error ? job.reject(new Error(error)) : job.resolve(out ? Buffer.from(out) : null);
+  });
+  const fail = (err) => {
+    for (const job of jobs.values()) job.reject(err instanceof Error ? err : new Error('O carimbo parou.'));
+    jobs.clear();
+    worker = null;
+  };
+  worker.on('error', fail);
+  worker.on('exit', (code) => code && fail(new Error(`O carimbo parou (${code}).`)));
+  return worker;
+}
+
+export async function stampPhotoOffThread(buffer, lines) {
+  let w;
+  try {
+    w = getWorker();
+  } catch {
+    return stampPhoto(buffer, lines);
+  }
+  const id = ++nextJob;
+  return new Promise((resolve, reject) => {
+    jobs.set(id, { resolve, reject });
+    w.ref(); // tem foto carimbando: não deixa o processo fechar no meio
+    w.postMessage({ id, buffer, lines });
+  });
 }
