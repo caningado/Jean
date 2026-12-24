@@ -10,7 +10,7 @@ import { readVinBarcode } from '../../lib/barcode.js';
 import { coordsOf } from '../../lib/validate.js';
 import { afterDone } from './cobranca.js';
 import { writeData } from '../../lib/disco.js';
-import { readPhotoMeta, takenToIso, stampPhoto, stampDate, coordsText } from '../../lib/carimbo.js';
+import { readPhotoMeta, takenToIso, stampPhotoOffThread, stampDate, coordsText } from '../../lib/carimbo.js';
 
 const KINDS = { antes: 'antes', depois: 'depois', vin: 'vin', outro: 'outro' };
 const KIND_LABEL = { antes: 'antes', depois: 'depois', vin: 'VIN', outro: 'sem tipo' };
@@ -314,7 +314,7 @@ async function stamp(ctx, id, buffer, given) {
   }
   // Coordenadas só quando não achou o endereço (ficam guardadas e aparecem no painel).
   const lines = [stampDate(takenAt, ctx.config.timeZone), address || (place?.lat != null ? coordsText(place.lat, place.lng) : null)];
-  const out = await stampPhoto(buffer, lines);
+  const out = await stampPhotoOffThread(buffer, lines);
   let stamped = null;
   if (out) {
     stamped = photo.file.replace(/\.[a-z]+$/i, '') + '-carimbo.jpg';

@@ -322,13 +322,17 @@ async function photoPlace(file, at = new Date()) {
       /* sem leitor: segue só com o GPS do celular */
     }
   }
+  // Sem GPS na foto: usa o GPS do celular se ele já sabe onde está. Se ainda não achou, o botão
+  // NÃO espera (travava até 2,5 s na 1ª foto): a fila põe o lugar na hora de mandar (wantGps).
+  let wantGps = false;
   if (!q.has('lat') && fresh) {
-    // Não segura a foto esperando o GPS: no máximo 2,5 s (com a câmera aberta ele já está ligado).
-    const here = await hereNow(2500);
-    if (here) {
-      q.set('lat', here.lat);
-      q.set('lng', here.lng);
+    if (lastFix && Date.now() - lastFix.at < 2 * 60000) {
+      q.set('lat', lastFix.lat);
+      q.set('lng', lastFix.lng);
       q.set('origem', 'celular');
+    } else {
+      wantGps = true;
+      hereNow(); // pede o lugar agora, sem esperar
     }
   }
   // Sem hora gravada na foto: vale a hora de agora (a da foto), não a do envio, que pode
@@ -340,7 +344,7 @@ async function photoPlace(file, at = new Date()) {
     q.set('tirada', `${d.getFullYear()}:${p2(d.getMonth() + 1)}:${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}${off < 0 ? '-' : '+'}${p2(Math.trunc(off / 60))}:${p2(off % 60)}`);
   }
   const text = q.toString();
-  return text ? '&' + text : '';
+  return { query: text ? '&' + text : '', wantGps };
 }
 
 // ---------- fila de fotos no celular (sinal fraco) ----------
@@ -407,7 +411,18 @@ const photoQueue = (() => {
   };
 
   // Manda uma foto. Devolve 'ok', 'retry' (sinal/servidor: tentar depois), 'login' ou a mensagem de erro (não aceita).
+  // Foto tirada antes do GPS achar o lugar: põe o lugar agora, se o GPS achou perto da hora da foto.
+  // Foto recém-tirada espera o GPS no máximo até 8 s depois da foto (só o envio espera, o motorista não).
+  const fixFor = (item) => (lastFix && Math.abs(lastFix.at - item.at) < 2 * 60000 ? lastFix : null);
+  const addGps = async (item) => {
+    if (!item.wantGps || /(^|&)lat=/.test(item.query)) return;
+    while (!fixFor(item) && Date.now() - item.at < 8000) await new Promise((r) => setTimeout(r, 400));
+    const fix = fixFor(item);
+    if (fix) item.query += `&lat=${fix.lat}&lng=${fix.lng}&origem=celular`;
+  };
+
   const sendOne = async (item) => {
+    await addGps(item);
     const ctrl = new AbortController();
     const stop = setTimeout(() => ctrl.abort(), 120000);
     try {
@@ -471,14 +486,16 @@ const photoQueue = (() => {
       running = false;
     }
     await refresh();
-    if (count.total - count.errors > 0 && !waitLogin) later(tries);
+    // Fotos que chegaram enquanto mandava as outras (tries = 0): manda já, sem a pausa de 5 s.
+    // Só espera quando o sinal ou o servidor falhou.
+    if (count.total - count.errors > 0 && !waitLogin) tries ? later(tries) : setTimeout(flush, 0);
     if (sent.size) window.dispatchEvent(new CustomEvent('fotos-enviadas', { detail: [...sent] }));
   }
 
   // Guarda a foto no celular e já começa a mandar. Sem como guardar (navegador sem IndexedDB),
   // manda direto como antes.
   async function add(serviceId, query, blob, info = {}) {
-    const item = { uid: newUid(), serviceId: Number(serviceId), query, blob, at: Date.now(), tries: 0, error: null, kind: info.kind || null, angle: info.angle || null };
+    const item = { uid: newUid(), serviceId: Number(serviceId), query, blob, at: Date.now(), tries: 0, error: null, kind: info.kind || null, angle: info.angle || null, wantGps: Boolean(info.wantGps) };
     try {
       await put(item);
     } catch {
@@ -554,8 +571,8 @@ const photoQueue = (() => {
 async function queueServicePhoto(serviceId, { kind, angle = null, blob = null, file = null, at = new Date() }) {
   const place = await photoPlace(file, at);
   const image = blob || (await shrinkImage(file));
-  const query = `kind=${kind}${angle ? `&angle=${angle}` : ''}${place}`;
-  return photoQueue.add(serviceId, query, image, { kind, angle });
+  const query = `kind=${kind}${angle ? `&angle=${angle}` : ''}${place.query}`;
+  return photoQueue.add(serviceId, query, image, { kind, angle, wantGps: place.wantGps });
 }
 
 function pickPhoto() {
