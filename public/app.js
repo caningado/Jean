@@ -606,6 +606,7 @@ const ICONS = {
   empresa: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
   enderecos: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   backup: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
+  cobranca: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M12 8v8"/><path d="M9.5 13.5h3.7a1.4 1.4 0 0 0 0-2.8h-2.4a1.4 1.4 0 0 1 0-2.8h3.7"/>',
   robo: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/>',
   mais: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
   conferir: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
@@ -624,6 +625,7 @@ function renderSide() {
       'Financeiro',
       [
         has('pagamentos') ? item('pendentes', '#/pendentes', owner ? 'Pendências' : 'Minhas pendências') : '',
+        has('pagamentos') && owner ? item('cobranca', '#/cobranca', 'Cobrança de segunda') : '',
         has('pagamentos') && owner ? item('conferir', '#/conferir', 'Conferir pagamentos') : '',
         has('comissao') ? item('comissao', owner ? '#/comissao' : `#/motorista/${state.me.id}`, owner ? 'Pagar motoristas' : 'Meus ganhos') : '',
         has('despesas') ? item('despesas', '#/despesas', 'Despesas') : '',
@@ -2534,7 +2536,7 @@ screens.pendentes = async (params = new URLSearchParams(location.hash.split('?')
   const late = list.filter((s) => s.overdue).length;
   const age = (d) => (d === 0 ? 'hoje' : d === 1 ? 'há 1 dia' : `há ${d} dias`);
   const words = (s) => plain([state.me.role === 'dono' ? s.codigo ?? s.id : '', s.company_name, s.contact_name, s.contact_phone, s.vehicle, s.plate, s.vin, s.payer, s.driver_name].filter(Boolean).join(' '));
-  view.innerHTML = `${late ? `<div class="card alerts"><strong>⚠️ ${late === 1 ? '1 atrasado' : `${late} atrasados`}</strong><div class="sub">Abra o serviço e toque em <strong>Cobrar cliente</strong> para mandar a mensagem com o Zelle. Pagou só uma parte? Abra o serviço e mude o valor.</div></div>` : ''}
+  view.innerHTML = `${state.me.role === 'dono' ? '<a class="card linkcard" href="#/cobranca"><span>💬 Cobrança de segunda (mensagem pronta por cliente)</span><span>›</span></a>' : ''}${late ? `<div class="card alerts"><strong>⚠️ ${late === 1 ? '1 atrasado' : `${late} atrasados`}</strong><div class="sub">Abra o serviço e toque em <strong>Cobrar cliente</strong> para mandar a mensagem com o Zelle. Pagou só uma parte? Abra o serviço e mude o valor.</div></div>` : ''}
     ${list.length ? `<div class="card"><input type="search" id="busca" placeholder="🔎 Nome, empresa, celular, carro"><label for="ordem">Ordenar por</label><select id="ordem">${Object.entries(ORDERS).map(([k, v]) => `<option value="${k}"${k === order ? ' selected' : ''}>${v}</option>`).join('')}</select><div class="sub" id="soma"></div><div class="actions"><button type="button" class="secondary" id="pdf">📄 PDF da lista</button></div></div>` : ''}
     <div class="card"><ul class="list">${
     list.length
@@ -2626,6 +2628,107 @@ screens.pendentes = async (params = new URLSearchParams(location.hash.split('?')
     };
   }
   refresh();
+};
+
+// Cobrança de segunda (pedido do Jean 29/12): um cartão por cliente que deve, com a mensagem pronta.
+// O botão abre o WhatsApp do próprio ADM na conversa do cliente; quem envia é ele.
+screens.cobranca = async () => {
+  setScreen('Cobrança de segunda', { tab: 'resumo', back: '#/pendentes' });
+  const c = await api('/cobranca');
+  const waLink = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  const dia = (iso) => new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  const feito = (at) => (at ? `✅ WhatsApp aberto ${when(at)}` : '');
+  const card = (x) => `<div class="card cobranca" data-c="${x.contact_id}">
+      <div class="row"><div><strong>${esc(x.name)}</strong><div class="sub">${x.phone ? phoneFmt(x.phone) : '⚠️ Sem telefone no cadastro'}</div></div><div class="right"><strong data-total>${money(x.total_cents)}</strong></div></div>
+      ${x.parecidos.length ? `<div class="sub">⚠️ Nome parecido também na lista: ${x.parecidos.map(esc).join(', ')}. Confira se é a mesma pessoa.</div>` : ''}
+      <ul class="list">${x.services
+        .map((s) => `<li><div class="row"><label class="pick"><input type="checkbox" checked value="${esc(s.codigo)}"></label><a href="#/servico/${esc(s.codigo)}" style="flex:1"><div>${dia(s.done_at)} · ${esc(s.vehicle)}${s.antigo ? `<div class="sub">⚠️ Há ${s.days} dias. Confira se já pagou.</div>` : ''}</div><div class="right">${money(s.open_cents)}</div></a></div></li>`)
+        .join('')}</ul>
+      <details><summary>Ver a mensagem</summary><pre class="msg">${esc(x.text)}</pre></details>
+      <div class="actions">${x.phone ? `<a class="btn" data-wa target="_blank" rel="noopener" href="${esc(waLink(x.phone, x.text))}">💬 Abrir no WhatsApp</a>` : `<a class="btn" href="#/contato/${x.contact_id}">Pôr o telefone</a>`}<button type="button" class="secondary" data-copiar>Copiar</button></div>
+      <div class="sub" data-feito>${feito(x.aberta_em)}</div>
+    </div>`;
+  const novos = c.clientes.filter((x) => !x.so_antigos);
+  const antigos = c.clientes.filter((x) => x.so_antigos);
+  const f = c.frase;
+  view.innerHTML = `
+    <div class="card"><strong>${c.clientes.length === 1 ? '1 cliente' : `${c.clientes.length} clientes`} · ${money(c.total_cents)}</strong>
+      <div class="sub">Toque em Abrir no WhatsApp e envie. Já pagou? Desmarque o serviço, ou toque nele para dar baixa.</div>
+      <details><summary>✏️ Mudar a frase</summary><form id="frase">
+        <label>Começo, quando é um serviço</label><textarea name="um" rows="4" maxlength="600">${esc(f.um)}</textarea>
+        <label>Começo, quando são vários</label><textarea name="varios" rows="4" maxlength="600">${esc(f.varios)}</textarea>
+        <label>Final</label><textarea name="fim" rows="5" maxlength="600">${esc(f.fim)}</textarea>
+        <div class="sub">O sistema troca {saudacao}, {nome}, {zelle} e {empresa} pelos dados certos. A lista dos carros e o total entram no meio.</div>
+        <div class="actions"><button>Salvar a frase</button><button type="button" class="secondary" id="padrao">Voltar à original</button></div></form></details></div>
+    ${novos.map(card).join('')}
+    ${antigos.length ? `<div class="card alerts"><strong>⚠️ Só serviços antigos</strong><div class="sub">Mais de ${c.dias_antigo} dias. Confira se já pagaram antes de mandar.</div></div>${antigos.map(card).join('')}` : ''}
+    ${c.sem_cliente.length ? `<div class="card alerts"><strong>⚠️ Sem cliente no cadastro</strong><ul class="list">${c.sem_cliente.map((s) => `<li><a href="#/servico/${esc(s.codigo)}"><div>${dia(s.done_at)} · ${esc(s.vehicle)}</div><div class="right">${money(s.open_cents)}</div></a></li>`).join('')}</ul></div>` : ''}
+    ${c.clientes.length || c.sem_cliente.length ? '' : '<div class="card empty">Ninguém devendo 👍</div>'}`;
+
+  view.querySelectorAll('.cobranca').forEach((el) => {
+    const x = c.clientes.find((k) => k.contact_id === Number(el.dataset.c));
+    const wa = el.querySelector('[data-wa]');
+    const copiar = el.querySelector('[data-copiar]');
+    let texto = x.text;
+    let pedido = 0;
+    // Enquanto a mensagem nova não chega (ou sem nada marcado), o botão não abre a antiga.
+    const travar = (on) => {
+      if (wa) on ? wa.removeAttribute('href') : (wa.href = waLink(x.phone, texto));
+      wa?.classList.toggle('off', on);
+      copiar.disabled = on;
+    };
+    el.querySelectorAll('input[type=checkbox]').forEach((b) => {
+      b.onchange = async () => {
+        const n = ++pedido;
+        const codigos = [...el.querySelectorAll('input:checked')].map((i) => i.value);
+        travar(true);
+        try {
+          const r = codigos.length ? await api(`/cobranca/${x.contact_id}/texto`, { method: 'POST', body: { codigos } }) : { text: '', total_cents: 0 };
+          if (n !== pedido) return;
+          texto = r.text;
+          el.querySelector('[data-total]').textContent = money(r.total_cents);
+          el.querySelector('pre').textContent = texto;
+          travar(!texto);
+        } catch (err) {
+          if (n !== pedido) return;
+          b.checked = !b.checked;
+          travar(false);
+          toast(err.message);
+        }
+      };
+    });
+    if (wa)
+      wa.onclick = () => {
+        if (!wa.hasAttribute('href')) return;
+        api(`/cobranca/${x.contact_id}/aberta`, { method: 'POST' })
+          .then((r) => (el.querySelector('[data-feito]').textContent = feito(r.aberta_em)))
+          .catch(() => {});
+      };
+    copiar.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(texto);
+        toast('Mensagem copiada');
+      } catch {
+        toast('Não consegui copiar. Abra "Ver a mensagem" e copie de lá.');
+      }
+    };
+  });
+
+  const form = view.querySelector('#frase');
+  const salvar = async (body) => {
+    try {
+      await api('/cobranca/frase', { method: 'PUT', body });
+      toast('Frase salva');
+      screens.cobranca();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    salvar(formData(form));
+  };
+  form.querySelector('#padrao').onclick = () => salvar({});
 };
 
 const setTheme = (t) => {

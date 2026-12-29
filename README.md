@@ -14,6 +14,7 @@ Robô de WhatsApp para a equipe (dono + motoristas) e um painel que abre no celu
 - **Despesas**: combustível, pedágio, manutenção…
 - **Resumo** do dia e do mês: faturado, recebido, despesas e saldo.
 - **Cobrança atrasada**: avisa quem deve há mais de `COBRANCA_DIAS` dias (padrão 7).
+- **Cobrança de segunda**: toda segunda de manhã o dono recebe o link da lista de quem deve (serviços entregues com valor em aberto). Um cartão por cliente: ele toca e o WhatsApp dele abre com a mensagem pronta. O robô não escreve para cliente. A frase muda na própria tela. `COBRANCA_SEGUNDA=off` desliga o aviso.
 - **Manutenção do caminhão**: milhas, troca de óleo, pneus, freios, inspeção e registro, com aviso quando está perto ou atrasado (`odometro 123456`, `fiz oleo`, `caminhao`).
 - **Invoice / recibo em PDF**: no modelo da Towing J&J (logo, dados da empresa, Zelle), em inglês, com numeração própria; sai com PAID quando o serviço está pago. Pelo painel (botão Mandar) ou pelo robô (`invoice`).
 - **Empresas e extrato**: oficinas e dealers com vários solicitantes. O extrato em PDF junta os serviços da empresa, separados por quem pediu, com o total a pagar (tudo em aberto ou por mês).

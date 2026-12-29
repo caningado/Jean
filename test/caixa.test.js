@@ -79,7 +79,7 @@ test('cheque único do Edgard (18/12) sai das mãos do motorista e fica com o do
   add(outro, 'dinheiro', '2026-12-16T16:51:00.000Z');
   const { migrate } = await import('../src/db.js');
   const { default: pagamentos } = await import('../src/modules/pagamentos/index.js');
-  ctx.db.prepare('DELETE FROM _migrations WHERE id = ?').run(`pagamentos:${pagamentos.migrations.length}`);
+  ctx.db.prepare('DELETE FROM _migrations WHERE id = ?').run(`pagamentos:${pagamentos.migrations.findIndex((m) => /2026-12-18/.test(m)) + 1}`);
   migrate(ctx.db, 'pagamentos', pagamentos.migrations);
   assert.equal(cashInHand(ctx, driver.id)[0].in_hand_cents, 12000); // só o dinheiro do Guilherme
 });

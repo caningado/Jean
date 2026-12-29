@@ -40,8 +40,8 @@ function message(ctx, service, userId) {
   };
 }
 
-async function send(ctx, event) {
-  const users = recipients(ctx, event);
+// Manda para os aparelhos dessas pessoas. messageFor(userId) = { title, body, url, tag }.
+async function pushTo(ctx, users, messageFor, opts) {
   if (!users.length) return;
   const subs = ctx.db.prepare(`SELECT * FROM push_subs WHERE user_id IN (${users.map(() => '?').join(',')})`).all(...users);
   await Promise.all(
@@ -49,8 +49,8 @@ async function send(ctx, event) {
       try {
         await ctx.push(
           { endpoint: sub.endpoint, keys: JSON.parse(sub.keys) },
-          JSON.stringify(message(ctx, event.service, sub.user_id)),
-          { TTL: 3600, urgency: 'high', topic: `servico-${event.service.id}`.slice(0, 32) }
+          JSON.stringify(messageFor(sub.user_id)),
+          opts
         );
       } catch (err) {
         // Aparelho que desativou ou desinstalou: o endereço não vale mais.
@@ -60,6 +60,9 @@ async function send(ctx, event) {
     })
   );
 }
+
+const send = (ctx, event) =>
+  pushTo(ctx, recipients(ctx, event), (userId) => message(ctx, event.service, userId), { TTL: 3600, urgency: 'high', topic: `servico-${event.service.id}`.slice(0, 32) });
 
 export default {
   name: 'notificacoes',
@@ -79,6 +82,8 @@ export default {
     // Nos testes, ctx.push pode vir pronto (sem mandar nada para a internet).
     ctx.push ||= (sub, payload, opts) =>
       webpush.sendNotification(sub, payload, { ...opts, vapidDetails: { subject: 'mailto:towing.jj.llc@gmail.com', ...keys } });
+    // Aviso avulso de outro módulo (ex.: cobrança de segunda). Vale o dia: o celular pode estar desligado de manhã.
+    ctx.api.notificacoes = { avisar: (users, msg) => pushTo(ctx, users, () => msg, { TTL: 12 * 3600, topic: msg.tag }) };
     ctx.data.services.onEvent((event) => {
       send(ctx, event).catch((err) => console.error('Notificação:', err.message));
     });

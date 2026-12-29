@@ -217,6 +217,9 @@ summary { cursor: pointer; font-weight: 600; }
 .cash details ul { margin: 4px 0 0; padding-left: 16px; }
 #driver { margin-bottom: 12px; }
 
+/* Cobrança de segunda */
+.cobranca .btn.off { opacity: .6; pointer-events: none; }
+
 /* Avisos e manutenção */
 .alerts { border-color: var(--warn); }
 .alerts .list a span:first-child { white-space: normal; }

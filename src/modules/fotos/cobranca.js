@@ -6,7 +6,7 @@
 import { formatMoney, formatPhone } from '../../lib/util.js';
 
 // Sempre o Zelle do dono (dados da invoice da J&J), mesmo em serviço da VIP (dono 03/12).
-function zelleFor(ctx) {
+export function zelleFor(ctx) {
   const c = ctx.api.invoice?.getCompany?.() || {};
   const zelle = c.zelle || ctx.config.zelle?.contact || '';
   return zelle ? { zelle, zelleName: c.zelleName || ctx.config.zelle?.name || c.name || '' } : null;
@@ -45,7 +45,7 @@ export function cobrancaText(ctx, service, { comLink = true } = {}) {
 }
 
 // "Towing J&J LLC" → "Towing J&J" (como o dono fala).
-function companyName(ctx) {
+export function companyName(ctx) {
   const c = ctx.api.invoice?.getCompany?.() || {};
   return String(c.zelleName || c.name || ctx.config.companyName || 'Towing J&J').replace(/,?\s+LLC\.?$/i, '').trim();
 }

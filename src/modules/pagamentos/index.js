@@ -6,6 +6,7 @@ import { checkMoney, ValidationError } from '../../lib/validate.js';
 import express from 'express';
 import { createSquare, validSquareSignature } from '../../lib/square.js';
 import { qrSvg } from '../../lib/qrcode.js';
+import { avisarSegunda, cobrancaRoutes } from './cobranca-semanal.js';
 
 export const METHODS = {
   zelle: 'Zelle',
@@ -100,6 +101,13 @@ const migrations = [
      AND received_by IN (SELECT id FROM users WHERE role = 'motorista')
      AND service_id IN (SELECT s.id FROM services s JOIN contacts c ON c.id = s.contact_id WHERE c.name LIKE 'Edgard Conti%')
      AND EXISTS (SELECT 1 FROM users WHERE role = 'dono');`,
+  // Cobrança de segunda (Jean 29/12): em que semana o dono já abriu o WhatsApp de cada cliente.
+  `CREATE TABLE cobranca_semanal (
+     contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+     semana TEXT NOT NULL,
+     aberta_em TEXT NOT NULL,
+     PRIMARY KEY (contact_id, semana)
+   );`,
 ];
 
 // Formas de pagamento que ficam na mão do motorista até ele entregar ao dono.
@@ -649,6 +657,8 @@ function toCheck(ctx) {
 }
 
 function routes(api, ctx) {
+  cobrancaRoutes(api, ctx, () => pendingList(ctx, null));
+
   api.post('/services/:id/payments', async (req, res) => {
     const service = ctx.data.services.get(Number(req.params.id));
     if (!canSee(req.user, service)) throw new HttpError(404, 'Serviço não encontrado.');
@@ -946,7 +956,12 @@ export default {
   summaryLines,
   serviceHint: '💵 Pagamento: *pago 250 zelle* (ou dinheiro, cartão, cheque, brasil, aaa...). Para cobrar o cliente: *cobrar*.',
   serviceDetail: ({ ctx, service }) => ({ payments: listPayments(ctx, service.id), balance: balance(ctx, service), square: Boolean(ctx.square?.configured) }),
-  async daily({ ctx }) {
+  async daily({ ctx, day }) {
+    try {
+      await avisarSegunda(ctx, day, () => pendingList(ctx, null));
+    } catch (err) {
+      ctx.log('Não consegui preparar a cobrança de segunda', err);
+    }
     try {
       await updateCardFee(ctx);
     } catch (err) {
