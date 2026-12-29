@@ -179,12 +179,12 @@ function matchContacts(ctx, busca, max = 30) {
 
 const NONE = (v) => ['nenhum', 'ninguem', 'sem motorista', 'nao', 'none'].includes(simplify(v));
 
-function checkVinArg(ctx, vin, conferido) {
+export function checkVinArg(ctx, vin, conferido, quem = 'o dono') {
   if (!vin) return null;
   if (!ctx.api.vin) throw userError('O módulo de VIN está desligado.');
   const check = ctx.api.vin.validate(vin);
   if (check.vin.length !== 17) throw userError(check.reason);
-  if (!check.valid && !conferido) throw userError(`${check.reason} VIN lido: ${check.vin}. Confira com o dono; se ele confirmar que está certo, mande de novo com vin_conferido = true.`);
+  if (!check.valid && !conferido) throw userError(`${check.reason} VIN lido: ${check.vin}. Confira com ${quem}; se ele confirmar que está certo, mande de novo com vin_conferido = true.`);
   return check.vin;
 }
 

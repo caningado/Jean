@@ -214,7 +214,7 @@ test('mcp: motorista conecta com o login dele e só vê as ferramentas e os serv
   const { tokens } = await connect(base, DRIVER_PHONE, '5678');
   const mcp = await mcpClient(t, base, tokens.access_token);
   const names = (await mcp.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['atualizar_meu_status', 'meus_servicos', 'registrar_meu_pagamento', 'teste', 'ver_meu_servico']);
+  assert.deepEqual(names, ['atualizar_meu_status', 'criar_meu_servico', 'meus_servicos', 'registrar_meu_pagamento', 'teste', 'ver_meu_servico']);
   const call = async (name, args = {}) => {
     const r = await mcp.callTool({ name, arguments: args });
     return { text: r.content.map((c) => c.text).join('\n'), error: !!r.isError };
@@ -244,4 +244,58 @@ test('mcp: motorista conecta com o login dele e só vê as ferramentas e os serv
   ctx.db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(jorge.id);
   const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(res.status, 401);
+});
+
+test('mcp: motorista cria serviço só para ele, sem ver número de dentro nem o cadastro de clientes', async (t) => {
+  const { base, ctx } = await startServer(t);
+  ctx.send = async () => true;
+  const jorge = ctx.bot.findUser(DRIVER_PHONE);
+  ctx.db.prepare("INSERT INTO users (name, phone, role, pin_hash, created_at) VALUES ('Outro', '15085550122', 'motorista', ?, ?)").run(jorge.pin_hash, new Date().toISOString());
+  const outro = ctx.bot.findUser('15085550122');
+  // Serviços de antes, para o número de dentro não ser igual ao número do dia.
+  for (let i = 0; i < 4; i++) ctx.data.services.create({ driver_id: outro.id, pickup: `${i} Oak St, Orlando FL`, vehicle: 'Toyota Camry', status: 'pendente' });
+  ctx.data.contacts.create({ name: 'Cliente Secreto', phone: '15085550177' });
+  const count = () => ctx.db.prepare('SELECT COUNT(*) n FROM services').get().n;
+
+  const { tokens } = await connect(base, DRIVER_PHONE, '5678');
+  const mcp = await mcpClient(t, base, tokens.access_token);
+  const call = async (args) => {
+    const r = await mcp.callTool({ name: 'criar_meu_servico', arguments: args });
+    return { text: r.content.map((c) => c.text).join('\n'), error: !!r.isError };
+  };
+  const tool = (await mcp.listTools()).tools.find((x) => x.name === 'criar_meu_servico');
+  for (const k of ['motorista', 'driver_id', 'cliente_id']) assert.ok(!(k in tool.inputSchema.properties), k);
+
+  // Faltando dado: não cria nada.
+  const antes = count();
+  const falta = await call({ retirada: '10 Main St, Orlando FL', cliente_nome: 'Ana' });
+  assert.match(falta.text, /Não criei ainda\. Falta: endereço de entrega, veículo \(marca e modelo\), preço/);
+  assert.equal(count(), antes);
+
+  // Mesmo pedindo outro motorista, fica com quem está ligado; o número de dentro não aparece.
+  const base1 = { cliente_nome: 'Ana', cliente_telefone: '508 555 0177', marca: 'Honda', modelo: 'Civic', retirada: '10 Main St, Orlando FL', destino: '20 Main St, Orlando FL', preco: 180, endereco_conferido: true };
+  const feito = await call({ ...base1, motorista: 'Outro', driver_id: outro.id });
+  assert.equal(feito.error, false, feito.text);
+  assert.equal(count(), antes + 1);
+  const novo = ctx.data.services.get(ctx.db.prepare('SELECT MAX(id) id FROM services').get().id);
+  assert.equal(novo.driver_id, jorge.id);
+  assert.equal(novo.status, 'pendente');
+  assert.equal(novo.price_cents, 18000);
+  assert.match(feito.text, /Serviço nº 1 criado e na sua fila/);
+  assert.doesNotMatch(feito.text, new RegExp(`(#|nº )${novo.id}\\b`));
+  // O telefone já era de outro cadastro: a resposta não entrega o nome que estava lá.
+  assert.doesNotMatch(feito.text, /Secreto/);
+  assert.ok(ctx.db.prepare("SELECT 1 FROM service_events WHERE service_id = ? AND action = 'criado_servico' AND source = 'claude' AND user_id = ?").get(novo.id, jorge.id));
+
+  // Repetiu o mesmo pedido: não duplica.
+  assert.match((await call(base1)).text, /já tinha sido criado agora há pouco: nº 1/);
+  assert.equal(count(), antes + 1);
+
+  // Igual a um serviço que outro motorista acabou de criar: não mostra e não mexe nele.
+  ctx.db.prepare('UPDATE services SET driver_id = ? WHERE id = ?').run(outro.id, novo.id);
+  const igual = await call(base1);
+  assert.equal(igual.error, true);
+  assert.doesNotMatch(igual.text, /Outro|Secreto|nº/);
+  assert.equal(count(), antes + 1);
+  assert.equal(ctx.data.services.get(novo.id).driver_id, outro.id);
 });

@@ -35,7 +35,9 @@ Os serviços de 2026 ficam com o número de sempre. Código em [src/lib/codigo.j
 
 O motorista pode ligar o conector da Towing J&J na conta dele do Claude (a grátis serve: ela deixa
 ligar um conector). Ele entra com o mesmo telefone e PIN do painel e recebe só as ferramentas de
-motorista: `meus_servicos`, `ver_meu_servico`, `atualizar_meu_status` e `registrar_meu_pagamento`.
+motorista: `meus_servicos`, `ver_meu_servico`, `criar_meu_servico`, `atualizar_meu_status` e
+`registrar_meu_pagamento`. O serviço que ele cria entra na fila dele, com as mesmas regras do painel; ele não
+cria para outro motorista, não cancela e não vê a lista de clientes.
 Ele só enxerga os serviços dele, pelo número do dia (1, 2, 3...), e nunca o número de dentro.
 Desativou o motorista no painel, o Claude dele perde o acesso na hora. O dono continua com todas as
 ferramentas na conta dele.
