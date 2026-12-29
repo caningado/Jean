@@ -880,7 +880,8 @@ screens.servicos = async (params) => {
   const ate = periodo === 'datas' ? params.get('ate') || de : '';
   // Semana ou Mês: primeiro a lista numerada do ano; tocando numa, abre só os serviços dela (?de=início).
   const porLista = periodo === 'semana' || periodo === 'mes';
-  const ano = Number(params.get('ano')) || Number(today.slice(0, 4));
+  // Sem ano escolhido, quem decide é o sistema: a semana aberta pode já ser a Semana 1 do ano que vem.
+  const anoPedido = Number(params.get('ano')) || 0;
   const pickStart = porLista && /^\d{4}-\d{2}-\d{2}$/.test(params.get('de') || '') ? params.get('de') : '';
   const pick = pickStart ? (periodo === 'semana' ? weekInfo(pickStart) : monthInfo(pickStart)) : null;
   if (pick) setScreen(pick.title, { tab: 'servicos', back: `#/servicos?status=${status}${driver ? `&driver=${driver}` : ''}&periodo=${periodo}&ano=${pick.ano}` });
@@ -920,18 +921,19 @@ screens.servicos = async (params) => {
     };
   }
   const select = view.querySelector('#driver');
-  if (select) select.onchange = () => (location.hash = query(status, select.value, periodo, pick ? `&de=${pick.start}` : porLista ? `&ano=${ano}` : ''));
+  if (select) select.onchange = () => (location.hash = query(status, select.value, periodo, pick ? `&de=${pick.start}` : anoPedido ? `&ano=${anoPedido}` : ''));
   // Lista das semanas (ou meses) do ano, com quantos serviços e o total de cada uma.
   if (porLista && !pick) {
     let r;
     try {
-      r = await api(`/services/periodos?tipo=${periodo}&ano=${ano}&status=${status}${driver ? `&driver=${encodeURIComponent(driver)}` : ''}`);
+      r = await api(`/services/periodos?tipo=${periodo}${anoPedido ? `&ano=${anoPedido}` : ''}&status=${status}${driver ? `&driver=${encodeURIComponent(driver)}` : ''}`);
       if (location.hash !== here) return; // já mudou de tela enquanto carregava
     } catch (err) {
       if (!/suspensa/.test(err.message)) throw err;
       view.innerHTML = `<div class="card"><h2>🚫 Lista suspensa</h2><p>${esc(err.message)}</p><a class="btn block" href="#/caminhoes">📏 Mandar a milhagem</a></div>`;
       return;
     }
+    const ano = r.ano;
     const anos = r.anos.includes(ano) ? r.anos : [...r.anos, ano].sort((a, b) => b - a);
     const what = status === 'concluido' ? 'entregue' : 'serviço';
     view.querySelector('.card:last-child').outerHTML = `${anos.length > 1 ? `<div class="anos">${anos.map((y) => `<a href="${query(status, driver, periodo, `&ano=${y}`)}" class="${y === ano ? 'on' : ''}">${y}</a>`).join('')}</div>` : ''}

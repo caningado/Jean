@@ -8,7 +8,7 @@ import { collectAlerts, servicesBlocked } from '../lib/daily.js';
 import { priceSuggestion } from './preco.js';
 import { routeMiles, routeLines } from '../lib/rotas.js';
 import { checkName, checkPhone, checkLocation, checkVehicle, checkPlate, checkMiles, checkServicePrice, FREE, isMapReference } from '../lib/validate.js';
-import { normalizePhone, parseMoney, formatMoney, simplify, HttpError, startOfDayIso, startOfWeekIso, startOfMonthIso, startOfYearIso, formatPhone, dayFormatter, weeksOfYear, monthsOfYear, addDays } from '../lib/util.js';
+import { normalizePhone, parseMoney, formatMoney, simplify, HttpError, startOfDayIso, startOfWeekIso, startOfMonthIso, startOfYearIso, formatPhone, dayFormatter, weeksOfYear, weekYear, monthsOfYear, addDays } from '../lib/util.js';
 import { speak, toWav, textoParaFala, MAX_FALA } from '../lib/tts.js';
 import { zonedMidnight } from '../modules/planilha/index.js';
 
@@ -1163,7 +1163,10 @@ function routes(api, ctx) {
     const tz = ctx.config.timeZone;
     const dayOf = dayFormatter(tz);
     const today = dayOf();
-    const thisYear = Number(today.slice(0, 4));
+    // A semana é do ano da sexta dela: no fim de dezembro a semana aberta já pode ser a Semana 1 do ano que vem.
+    // Sem ano na pergunta, abre no ano em que está a semana (ou o mês) de hoje.
+    const yearOf = (day) => (req.query.tipo === 'mes' ? Number(day.slice(0, 4)) : weekYear(day));
+    const thisYear = yearOf(today);
     const ano = Number(req.query.ano) || thisYear;
     // Semanas e meses só têm serviço já feito: o não entregue fica só em Pendentes/Em andamento
     // (pedido do Caningado 27/11). Por isso "Todos" aqui conta igual a Entregues.
@@ -1194,7 +1197,7 @@ function routes(api, ctx) {
     }
     // Anos com serviço, do primeiro até este.
     const first = db.prepare('SELECT MIN(created_at) AS d FROM services').get().d;
-    const firstYear = Math.min(first ? Number(dayOf(first).slice(0, 4)) : thisYear, thisYear);
+    const firstYear = Math.min(first ? yearOf(dayOf(first)) : thisYear, thisYear);
     const anos = [];
     for (let y = thisYear; y >= firstYear; y--) anos.push(y);
     res.json({ ano, anos, hoje: today, periodos: totals.reverse() });
