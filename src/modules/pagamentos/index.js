@@ -518,7 +518,7 @@ const commands = [
       const head = late ? `*Pendentes* (⚠️ ${late} atrasado(s), mais de ${ctx.config.overdueDays} dias)` : '*Pendentes*';
       const owed = list.reduce((sum, s) => sum + s.open_cents, 0);
       const total = words.length && owed ? [`*Total que deve: ${formatMoney(owed)}*`] : [];
-      return [head, ...lines, ...total, '', `Para cobrar: *abrir ${list[0].id}* e depois *cobrar*.`].join('\n');
+      return [head, ...lines, ...total, '', `Para cobrar: *abrir ${list[0].codigo ?? list[0].id}* e depois *cobrar*.`].join('\n');
     },
   },
   {

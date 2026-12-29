@@ -1487,7 +1487,8 @@ function exportSheets({ ctx, from, to, userId }) {
     .all(...params);
   const extra = ctx.loaded.flatMap((m) => m.exportColumns?.(ctx) || []);
   const columns = [
-    { header: 'Nº', width: 6, type: 'number', value: (s) => s.id },
+    // 2026 segue número na planilha; de 2027 em diante sai o código, nunca o número de dentro.
+    { header: 'Nº', width: 9, value: (s) => ctx.data.services.code(s) },
     { header: 'Data', width: 17, type: 'date', value: (s) => s.created_at },
     { header: 'Situação', width: 14, value: (s) => STATUS_LABEL[s.status] || s.status },
     { header: 'Motorista', width: 14, value: (s) => s.driver_name },

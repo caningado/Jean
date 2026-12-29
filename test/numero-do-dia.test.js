@@ -26,7 +26,7 @@ test('número do dia: cada motorista conta 1, 2, 3... e recomeça no dia seguint
   const b = ctx.data.services.update((await novo({ driver_id: 'fila' })).id, { driver_id: jorge.id });
   assert.equal(b.driver_seq, 2);
   assert.equal(ctx.data.services.ref(b, jorge), 2);
-  assert.equal(ctx.data.services.ref(b, { id: 1, role: 'dono' }), b.id);
+  assert.equal(ctx.data.services.ref(b, { id: 1, role: 'dono' }), String(b.id));
 
   // Dia seguinte: recomeça no 1. "abrir 1" pelo WhatsApp acha o 1 mais recente dele.
   ctx.db.prepare("UPDATE services SET driver_ref_day = '2000-01-01'").run();

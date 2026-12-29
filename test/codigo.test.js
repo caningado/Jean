@@ -105,3 +105,14 @@ test('Conector da IA: cria, lista e abre só pelo código', async (t) => {
   const chute = await call('ver_servico', { numero: s.id });
   assert.equal(chute.error, true);
 });
+
+test('Pendentes e planilha: o número de dentro não aparece', async () => {
+  const ctx = makeContext({ SERVICO_CODIGO_DESDE: '2000-01-01T00:00:00.000Z' });
+  const s = ctx.data.services.create({ pickup: '12 Main St, Orlando FL', price_cents: 20000, status: 'concluido' });
+  ctx.data.services.update(s.id, { status: 'concluido' });
+  const [resp] = await chat(ctx, OWNER_PHONE, 'pendentes');
+  assert.ok(resp.includes(`abrir ${s.codigo}`), resp);
+  assert.ok(!resp.includes(`abrir ${s.id}*`), resp);
+  const [aberto] = await chat(ctx, OWNER_PHONE, `abrir ${s.codigo}`);
+  assert.ok(!/Não achei/.test(aberto), aberto);
+});
