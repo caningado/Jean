@@ -1,6 +1,6 @@
 // Relatório semanal da frota em PDF (para o dono, em português): milhas de cada caminhão,
 // serviços feitos na semana e as próximas trocas.
-import { startDoc, drawLetterhead, drawFooter, sectionLabel, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
+import { startDoc, pagedDoc, writePageNumbers, drawLetterhead, drawFooter, sectionLabel, usd, amount, RED, DARK, GRAY, LINE, SOFT } from '../invoice/pdf.js';
 import { withTires } from './pneus.js';
 
 const GREEN = '#15803D';
@@ -12,6 +12,7 @@ const STATE = { vencido: ['ATRASADO', RED], perto: ['CHEGANDO', AMBER], ok: ['EM
 
 export function renderFleetWeek({ company, logo, data }) {
   const { doc, done } = startDoc(`Relatório da frota ${data.start}`, company);
+  const spots = pagedDoc(doc);
   const L = 50;
   const R = doc.page.width - 50;
   const W = R - L;
@@ -19,21 +20,27 @@ export function renderFleetWeek({ company, logo, data }) {
   const dia = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: data.timeZone, day: '2-digit', month: '2-digit' });
   const footer = `Relatório da frota · ${dm(data.start)} a ${dmy(data.end)}`;
 
-  let y = drawLetterhead(doc, company, logo);
-  doc.rect(L, y, W, 2).fill(RED);
-  y += 14;
-  doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('RELATÓRIO\nSEMANAL DA FROTA', L, y, { width: W - 250, lineGap: -2 });
-  let my = y + 2;
-  for (const [k, v] of [
-    ['Semana', `${dm(data.start)} a ${dmy(data.end)}`],
-    ['Caminhões', String(data.trucks.length)],
-    ['Milhagem informada', `${data.trucks.length - data.totals.missing} de ${data.trucks.length}`],
-  ]) {
-    doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 110 });
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 120, my, { width: 120, align: 'right' });
-    my += 15;
-  }
-  y = Math.max(doc.y, my) + 18;
+  // Cabeçalho (logo, título e dados) igual em todas as páginas (dono 18/12/2026).
+  const top = () => {
+    let y = drawLetterhead(doc, company, logo);
+    doc.rect(L, y, W, 2).fill(RED);
+    y += 14;
+    doc.font('Helvetica-Bold').fontSize(20).fillColor(DARK).text('RELATÓRIO\nSEMANAL DA FROTA', L, y, { width: W - 250, lineGap: -2 });
+    let my = y + 2;
+    for (const [k, v] of [
+      ['Semana', `${dm(data.start)} a ${dmy(data.end)}`],
+      ['Caminhões', String(data.trucks.length)],
+      ['Milhagem informada', `${data.trucks.length - data.totals.missing} de ${data.trucks.length}`],
+    ]) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(GRAY).text(k, R - 230, my, { width: 110 });
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(DARK).text(v, R - 120, my, { width: 120, align: 'right' });
+      my += 15;
+    }
+    // "Página X de N" embaixo dos dados, escrito no fim.
+    spots.push({ y: my, lx: R - 230, lw: 110, vx: R - 120, vw: 120 });
+    return Math.max(doc.y, my + 15) + 18;
+  };
+  let y = top();
 
   // Três números
   const boxW = (W - 20) / 3;
@@ -54,7 +61,7 @@ export function renderFleetWeek({ company, logo, data }) {
     if (y + h > BOTTOM) {
       drawFooter(doc, company, footer);
       doc.addPage();
-      y = 50;
+      y = top();
       return true;
     }
     return false;
@@ -158,6 +165,7 @@ export function renderFleetWeek({ company, logo, data }) {
   }
 
   drawFooter(doc, company, footer);
+  writePageNumbers(doc, spots);
   doc.end();
   return done;
 }

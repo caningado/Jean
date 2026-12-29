@@ -35,7 +35,7 @@ const events = (ctx, id) => ctx.db.prepare('SELECT action, source FROM service_e
 test('mcp ferramentas: lista tudo e não tem ferramenta de apagar', async (t) => {
   const { client } = await setup(t);
   const names = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['agenda', 'agendar_servico', 'anexar_foto_caixa', 'anexar_pdf_caixa', 'apelido_cliente', 'atribuir_motorista', 'atualizar_servico', 'atualizar_status', 'buscar_cliente', 'caixa_de_entrada', 'calcular_preco', 'criar_servico', 'enderecos_com_apelido', 'equipe', 'listar_servicos', 'marcar_caixa_lida', 'marcar_pago', 'salvar_endereco_apelido', 'teste', 'texto_cobranca', 'ver_arquivo_caixa', 'ver_foto_caixa', 'ver_fotos_servico', 'ver_servico']);
+  assert.deepEqual(names, ['agenda', 'agendar_servico', 'anexar_foto_caixa', 'anexar_pdf_caixa', 'apelido_cliente', 'atribuir_motorista', 'atualizar_servico', 'atualizar_status', 'buscar_cliente', 'caixa_de_entrada', 'calcular_preco', 'criar_servico', 'enderecos_com_apelido', 'equipe', 'listar_servicos', 'marcar_caixa_lida', 'marcar_pago', 'renomear_cliente', 'salvar_endereco_apelido', 'teste', 'texto_cobranca', 'ver_arquivo_caixa', 'ver_foto_caixa', 'ver_fotos_servico', 'ver_servico']);
   assert.ok(!names.some((n) => /apagar|delete|excluir/.test(n)));
 });
 
@@ -105,7 +105,7 @@ test('mcp ferramentas: status, pagamento, VIN, motorista, ver e listar', async (
 
   const pago = await call('marcar_pago', { numero: id, forma: 'zelle', confirmado_por: 'eu' });
   assert.match(pago.text, /\$150\.00 \(Zelle\).*confirmado por eu.*pago/);
-  assert.equal(ctx.db.prepare('SELECT received_by FROM payments').get().received_by, driver.id);
+  assert.equal(ctx.db.prepare('SELECT received_by FROM payments').get().received_by, owner.id); // quem anotou (o dono) fica com o pagamento
   assert.match((await call('marcar_pago', { numero: id, forma: 'dinheiro' })).text, /não tem nada faltando/);
 
   const ver = await call('ver_servico', { numero: id });
@@ -143,6 +143,25 @@ test('mcp ferramentas: buscar cliente por nome, telefone e apelido; vários com 
   assert.match((await call('apelido_cliente', { cliente_id: souza.id, apelido: 'Luan mecânico' })).text, /gravado/);
   const byNick = await call('buscar_cliente', { busca: 'mecanico' });
   assert.match(byNick.text, /Luan Souza \("Luan mecânico"\)/);
+});
+
+test('mcp ferramentas: muda o nome do cliente em todos os serviços dele, sem mexer no resto do cadastro', async (t) => {
+  const { ctx, call } = await setup(t);
+  await call('criar_servico', { cliente_nome: 'Marcio', cliente_telefone: '4075550003', marca: 'Ford', modelo: 'Transit', retirada: '1 First St, Orlando FL', destino: '2 Second St, Orlando FL', preco: 180, motorista: 'Jorge' });
+  const c = ctx.data.contacts.byPhone('4075550003');
+  await call('apelido_cliente', { cliente_id: c.id, apelido: 'Jo' });
+  const r = await call('renomear_cliente', { cliente_id: c.id, nome: '  Marcos   de Lima ' });
+  assert.equal(r.error, false, r.text);
+  assert.match(r.text, /de Marcio para Marcos de Lima/);
+  assert.deepEqual({ ...ctx.data.contacts.get(c.id) }, { ...c, name: 'Marcos de Lima', nickname: 'Jo' });
+  const s = ctx.db.prepare('SELECT id FROM services').get();
+  assert.match((await call('ver_servico', { numero: s.id })).text, /Marcos de Lima/);
+  const log = ctx.db.prepare("SELECT details FROM mcp_actions WHERE tool = 'renomear_cliente'").get();
+  assert.deepEqual(JSON.parse(log.details), { cliente_id: c.id, antes: 'Marcio', depois: 'Marcos de Lima' });
+  // Nome inválido ou cliente que não existe: não muda nada.
+  assert.equal((await call('renomear_cliente', { cliente_id: c.id, nome: '123' })).error, true);
+  assert.equal((await call('renomear_cliente', { cliente_id: 99999, nome: 'Maria Souza' })).error, true);
+  assert.equal(ctx.data.contacts.get(c.id).name, 'Marcos de Lima');
 });
 
 test('mcp caixa de entrada: guarda cópia do que o dono manda ao Jay, o Jay responde igual, e o Claude lê', async (t) => {
@@ -458,4 +477,28 @@ test('mcp caixa de entrada: PDF do dono fica guardado e o Claude lê o texto', a
   const r2 = await call('ver_arquivo_caixa', { id: id2 });
   assert.match(r2.text, /lido pelo Gemini/);
   assert.match(r2.text, /Tow order: 12 Main St, Orlando/);
+});
+
+test('mcp ferramentas: não pagos de um cliente vêm todos, sem corte, com total (conta do Edgar 16/12)', async (t) => {
+  const { ctx, call } = await setup(t);
+  const novo = (nome, tel, preco, i) =>
+    call('criar_servico', { cliente_nome: nome, cliente_telefone: tel, marca: 'Kia', modelo: 'Soul', retirada: `${i + 1} First St, Orlando FL`, destino: `${i + 1} Second St, Orlando FL`, preco, motorista: 'Jorge' });
+  // 3 antigos do Edgar, depois 40 de outro cliente: a lista "mais recentes" cortava os do Edgar.
+  for (let i = 0; i < 3; i++) await novo('Edgard Conti Jr', '4074123416', 120, i);
+  for (let i = 0; i < 40; i++) await novo('Outro Cliente', '4075550002', 100, 100 + i);
+  ctx.db.prepare("UPDATE services SET status = 'concluido', completed_at = created_at").run();
+
+  const geral = await call('listar_servicos', { data: 'todas', situacao: 'nao_pago' });
+  assert.equal(geral.error, false, geral.text);
+  assert.match(geral.text, /\(43\):/);
+  assert.match(geral.text, /#1 · entregue · Edgard/);
+  assert.match(geral.text, /Total que falta receber: \$4,360\.00 em 43 serviço/);
+
+  const edgar = await call('listar_servicos', { cliente: 'Edgar', situacao: 'nao_pago' });
+  assert.match(edgar.text, /Serviços de Edgard Conti Jr \(todas as datas\) \(3\):/);
+  assert.match(edgar.text, /Total que falta receber: \$360\.00 em 3 serviço/);
+  assert.doesNotMatch(edgar.text, /Outro Cliente/);
+
+  assert.match((await call('listar_servicos', { cliente: '407 412 3416', situacao: 'nao_pago' })).text, /\$360\.00/);
+  assert.match((await call('listar_servicos', { cliente: 'Ninguém Assim' })).text, /Nenhum cliente achado/);
 });
