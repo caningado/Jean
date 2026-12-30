@@ -25,6 +25,8 @@ export function makeContext(overrides = {}) {
     WHATSAPP_JUNTAR_MS: '0',
     VIN_OCR: 'off',
     JAY_WHATSAPP: 'on',
+    // Os testes antigos contam com o número do serviço; o código embaralhado tem testes próprios (codigo.test.js).
+    SERVICO_CODIGO_DESDE: '2999-01-01T00:00:00.000Z',
     ...overrides,
   });
   const ctx = createContext(config);

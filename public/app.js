@@ -661,12 +661,13 @@ function markSide(tab) {
   sideEl.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.side === key));
 }
 
-// Número do serviço: o motorista vê o número do dia dele (1, 2, 3... recomeça todo dia); o ADM vê o número geral.
+// Número do serviço: o motorista vê o número do dia dele (1, 2, 3... recomeça todo dia); o ADM vê o código
+// do serviço (embaralhado a partir de 2027, ex.: K7M4QX; os de 2026 seguem com o número).
 // Aparece nas listas de motorista: motorista, ou ADM marcado como "ADM e motorista".
 const drives = (u) => u.role === 'motorista' || u.drives;
 
 function num(s) {
-  return state.me?.role !== 'dono' && s.driver_id === state.me?.id && s.driver_seq ? s.driver_seq : s.id;
+  return state.me?.role !== 'dono' && s.driver_id === state.me?.id && s.driver_seq ? s.driver_seq : s.codigo ?? s.id;
 }
 // O número do serviço é interno: só o ADM vê no painel (pedido do Caningado 21/10). Ex.: "#58 " ou "".
 function numTag(s) {
@@ -879,7 +880,8 @@ screens.servicos = async (params) => {
   const ate = periodo === 'datas' ? params.get('ate') || de : '';
   // Semana ou Mês: primeiro a lista numerada do ano; tocando numa, abre só os serviços dela (?de=início).
   const porLista = periodo === 'semana' || periodo === 'mes';
-  const ano = Number(params.get('ano')) || Number(today.slice(0, 4));
+  // Sem ano escolhido, quem decide é o sistema: a semana aberta pode já ser a Semana 1 do ano que vem.
+  const anoPedido = Number(params.get('ano')) || 0;
   const pickStart = porLista && /^\d{4}-\d{2}-\d{2}$/.test(params.get('de') || '') ? params.get('de') : '';
   const pick = pickStart ? (periodo === 'semana' ? weekInfo(pickStart) : monthInfo(pickStart)) : null;
   if (pick) setScreen(pick.title, { tab: 'servicos', back: `#/servicos?status=${status}${driver ? `&driver=${driver}` : ''}&periodo=${periodo}&ano=${pick.ano}` });
@@ -919,18 +921,19 @@ screens.servicos = async (params) => {
     };
   }
   const select = view.querySelector('#driver');
-  if (select) select.onchange = () => (location.hash = query(status, select.value, periodo, pick ? `&de=${pick.start}` : porLista ? `&ano=${ano}` : ''));
+  if (select) select.onchange = () => (location.hash = query(status, select.value, periodo, pick ? `&de=${pick.start}` : anoPedido ? `&ano=${anoPedido}` : ''));
   // Lista das semanas (ou meses) do ano, com quantos serviços e o total de cada uma.
   if (porLista && !pick) {
     let r;
     try {
-      r = await api(`/services/periodos?tipo=${periodo}&ano=${ano}&status=${status}${driver ? `&driver=${encodeURIComponent(driver)}` : ''}`);
+      r = await api(`/services/periodos?tipo=${periodo}${anoPedido ? `&ano=${anoPedido}` : ''}&status=${status}${driver ? `&driver=${encodeURIComponent(driver)}` : ''}`);
       if (location.hash !== here) return; // já mudou de tela enquanto carregava
     } catch (err) {
       if (!/suspensa/.test(err.message)) throw err;
       view.innerHTML = `<div class="card"><h2>🚫 Lista suspensa</h2><p>${esc(err.message)}</p><a class="btn block" href="#/caminhoes">📏 Mandar a milhagem</a></div>`;
       return;
     }
+    const ano = r.ano;
     const anos = r.anos.includes(ano) ? r.anos : [...r.anos, ano].sort((a, b) => b - a);
     const what = status === 'concluido' ? 'entregue' : 'serviço';
     view.querySelector('.card:last-child').outerHTML = `${anos.length > 1 ? `<div class="anos">${anos.map((y) => `<a href="${query(status, driver, periodo, `&ano=${y}`)}" class="${y === ano ? 'on' : ''}">${y}</a>`).join('')}</div>` : ''}
@@ -1002,8 +1005,8 @@ screens.servicos = async (params) => {
           <thead><tr><th>#</th><th>Cliente</th><th>Veículo</th><th>Retirada → Destino</th>${owner ? '<th>Motorista</th>' : ''}<th>Data</th><th class="num">Valor</th><th>Status</th></tr></thead>
           <tbody>${list
             .map(
-              (s) => `<tr data-href="#/servico/${s.id}" data-cents="${s.price_cents || 0}" tabindex="0"${payClass(s)}>
-                <td class="sub">${s.id}</td>
+              (s) => `<tr data-href="#/servico/${s.codigo ?? s.id}" data-cents="${s.price_cents || 0}" tabindex="0"${payClass(s)}>
+                <td class="sub">${s.codigo ?? s.id}</td>
                 <td><strong>${esc(s.contact_name || 'Sem cliente')}</strong>${s.contact_phone ? `<div class="sub">${phoneFmt(s.contact_phone)}</div>` : ''}</td>
                 <td>${esc([s.vehicle, s.plate].filter(Boolean).join(' · ')) || '<span class="sub">—</span>'}</td>
                 <td class="route"><div>${short(s.pickup_name || s.pickup) || '<span class="sub">—</span>'}</div>${s.dropoff || s.dropoff_name ? `<div class="sub">→ ${short(s.dropoff_name || s.dropoff)}</div>` : ''}</td>
@@ -1045,7 +1048,7 @@ screens.servicos = async (params) => {
   view.querySelector('#list').innerHTML = list.length
     ? list
         .map(
-          (s) => `<li${payClass(s)}><a href="#/servico/${s.id}">
+          (s) => `<li${payClass(s)}><a href="#/servico/${s.codigo ?? s.id}">
             <div><strong>${numTag(s)}${esc(s.contact_name || 'Sem cliente')}</strong>
               <div class="sub">${esc([s.vehicle, s.plate].filter(Boolean).join(' · ') || (s.pickup || '').replace(/https?:\/\/\S+/g, 'local no mapa'))}</div>
               <div class="sub">${when(s.created_at)}${state.me.role === 'dono' && s.driver_name ? ' · ' + esc(s.driver_name) : ''}</div>
@@ -1453,12 +1456,12 @@ screens.novo = async () => {
       for (const [i, file] of pendingDocs.entries()) await uploadDoc(service.id, file, i).catch(() => failed.push(file));
       if (failed.length) {
         toast(`Serviço ${numTag(service)}criado, mas ${failed.length} arquivo(s) não foram. Anexe de novo na tela do serviço.`);
-        location.hash = `#/servico/${service.id}`;
+        location.hash = `#/servico/${service.codigo ?? service.id}`;
         return;
       }
       clearNovoDraft();
       toast(queued(service) ? (service.driver_id === state.me.id ? `Serviço ${numTag(service)}na sua fila. Toque em Começar quando for fazer.` : `Serviço ${numTag(service)}na fila de ${service.driver_name || 'motorista'}`) : service.status === 'pendente' ? `Serviço #${num(service)} na fila` : `Serviço #${num(service)} criado`);
-      location.hash = `#/servico/${service.id}`;
+      location.hash = `#/servico/${service.codigo ?? service.id}`;
     } catch (err) {
       toast(err.message);
     } finally {
@@ -1471,6 +1474,8 @@ screens.novo = async () => {
 screens.servico = async (params, id) => {
   setScreen('Serviço', { tab: 'servicos', back: '#/servicos' });
   const s = await api(`/services/${id}`);
+  // O endereço da tela tem o código; daqui para baixo o painel usa o número de dentro (fila de fotos etc.).
+  id = s.id;
   setScreen(`Serviço ${numTag(s)}`.trim(), { tab: 'servicos', back: '#/servicos' });
   // Fotos tiradas que ainda estão só neste celular (sinal fraco): aparecem com ⏳.
   const waiting = has('fotos') ? await photoQueue.pending(id) : [];
@@ -1574,7 +1579,7 @@ screens.servico = async (params, id) => {
         <div id="cardlinkOut"></div>
       </form>
     </div>` : ''}
-    ${has('invoice') ? `<a class="card linkcard" href="#/invoice/${s.id}"><span>🧾 ${s.status === 'pendente' && !s.driver_id ? 'Quote (orçamento)' : 'Invoice'} para o cliente${s.invoice_number ? ` <span class="sub">nº ${s.invoice_number}</span>` : ''}</span><span>›</span></a>` : ''}`;
+    ${has('invoice') ? `<a class="card linkcard" href="#/invoice/${s.codigo ?? s.id}"><span>🧾 ${s.status === 'pendente' && !s.driver_id ? 'Quote (orçamento)' : 'Invoice'} para o cliente${s.invoice_number ? ` <span class="sub">nº ${s.invoice_number}</span>` : ''}</span><span>›</span></a>` : ''}`;
 
   const reload = () => screens.servico(params, id);
   const on = (sel, fn) => view.querySelector(sel) && (view.querySelector(sel).onclick = fn);
@@ -1675,7 +1680,7 @@ screens.servico = async (params, id) => {
     await api(`/services/${id}`, { method: 'PATCH', body: { status: s.driver_id ? 'aberto' : 'pendente' } });
     reload();
   });
-  on('#edit', () => (location.hash = `#/editar/${id}`));
+  on('#edit', () => (location.hash = `#/editar/${s.codigo ?? id}`));
   state.voiceService = s.id;
   if (voice) wireMic(view.querySelector('#mic'), view.querySelector('#voiceStatus'), assistantVoice);
 
@@ -2216,7 +2221,7 @@ screens.contato = async (params, id) => {
     </form>
     ${!isNew ? `<div class="card"><h2>Histórico</h2><ul class="list">${
       c.services.length
-        ? c.services.map((s) => `<li><a href="#/servico/${s.id}"><div>${esc(s.vehicle || s.pickup || 'Serviço')}<div class="sub">${when(s.created_at)}</div></div><div class="right">${s.price_cents != null ? money(s.price_cents) : ''}</div></a></li>`).join('')
+        ? c.services.map((s) => `<li><a href="#/servico/${s.codigo ?? s.id}"><div>${esc(s.vehicle || s.pickup || 'Serviço')}<div class="sub">${when(s.created_at)}</div></div><div class="right">${s.price_cents != null ? money(s.price_cents) : ''}</div></a></li>`).join('')
         : '<li class="empty">Nenhum serviço ainda.</li>'
     }</ul></div>` : ''}
 `;
@@ -2453,7 +2458,7 @@ screens.recebidos = async (params) => {
       Object.entries(r.by_method).map(([k, v]) => `<li><div class="row"><span>${METHODS[k]}</span><span>${money(v)}</span></div></li>`).join('') || '<li class="empty">Nada recebido de serviços anteriores.</li>'
     }${r.list.length ? `<li><div class="row"><strong>Total</strong><strong>${money(r.total_cents)}</strong></div></li>` : ''}</ul></div>
     ${r.list.length ? `<div class="card"><h2>Pagamentos</h2><ul class="list">${r.list
-      .map((p) => `<li><a href="#/servico/${p.service_id}"><div><strong>#${p.service_id} ${esc(p.contact_name || p.vehicle || 'Serviço')}</strong>
+      .map((p) => `<li><a href="#/servico/${p.service_codigo ?? p.service_id}"><div><strong>#${p.service_codigo ?? p.service_id} ${esc(p.contact_name || p.vehicle || 'Serviço')}</strong>
         <div class="sub">Serviço de ${day(p.service_created_at)} · recebido ${when(p.received_at)}${p.received_by_name ? ` por ${esc(p.received_by_name)}` : ''}${p.payer ? ` · ${esc(p.payer)}` : ''}</div></div>
         <div class="right">${money(p.amount_cents)}<br><span class="sub">${METHODS[p.method] || esc(p.method)}</span></div></a></li>`)
       .join('')}</ul></div>` : ''}`;
@@ -2475,11 +2480,11 @@ screens.conferir = async () => {
           ? '<p class="empty">Nada para conferir 👍</p>'
           : isDesk()
             ? `<table class="table"><thead><tr><th>Recebido</th><th>#</th><th>Cliente</th><th>Serviço de</th><th>Forma</th><th>Recebido por</th><th class="num">Valor</th><th></th></tr></thead><tbody>${list
-                .map((p) => `<tr><td>${when(p.received_at)}</td><td><a href="#/servico/${p.service_id}">${p.service_id}</a></td><td>${esc(p.contact_name || p.vehicle || 'Serviço')}</td><td>${day(p.service_completed_at || p.service_created_at)}</td>
+                .map((p) => `<tr><td>${when(p.received_at)}</td><td><a href="#/servico/${p.service_codigo ?? p.service_id}">${p.service_codigo ?? p.service_id}</a></td><td>${esc(p.contact_name || p.vehicle || 'Serviço')}</td><td>${day(p.service_completed_at || p.service_created_at)}</td>
                   <td>${METHODS[p.method] || esc(p.method)}${p.payer ? ` · ${esc(p.payer)}` : ''}</td><td>${esc(p.received_by_name || '')}</td><td class="num">${money(p.amount_cents)}</td><td><button type="button" data-ok="${p.id}">✓ OK</button></td></tr>`)
                 .join('')}</tbody></table>`
             : `<ul class="list">${list
-                .map((p) => `<li><div class="row"><a href="#/servico/${p.service_id}" style="flex:1"><div><strong>#${p.service_id} ${esc(p.contact_name || p.vehicle || 'Serviço')} · ${money(p.amount_cents)}</strong>
+                .map((p) => `<li><div class="row"><a href="#/servico/${p.service_codigo ?? p.service_id}" style="flex:1"><div><strong>#${p.service_codigo ?? p.service_id} ${esc(p.contact_name || p.vehicle || 'Serviço')} · ${money(p.amount_cents)}</strong>
                   <div class="sub">${METHODS[p.method] || esc(p.method)}${p.payer ? ` · ${esc(p.payer)}` : ''} · recebido ${when(p.received_at)}${p.received_by_name ? ` por ${esc(p.received_by_name)}` : ''} · serviço de ${day(p.service_completed_at || p.service_created_at)}</div></div></a>
                   <button type="button" data-ok="${p.id}">✓ OK</button></div></li>`)
                 .join('')}</ul>`
@@ -2507,7 +2512,7 @@ screens.agenda = async () => {
   const list = await api('/agenda');
   view.innerHTML = `<div class="card"><ul class="list">${
     list.length
-      ? list.map((s) => `<li><a href="#/servico/${s.id}"><div><strong>📅 ${schedWhen(s.scheduled_at)}</strong><div class="sub">${esc(s.contact_name || s.vehicle || 'Serviço')}${s.vehicle && s.contact_name ? ` · ${esc(s.vehicle)}` : ''}</div></div>
+      ? list.map((s) => `<li><a href="#/servico/${s.codigo ?? s.id}"><div><strong>📅 ${schedWhen(s.scheduled_at)}</strong><div class="sub">${esc(s.contact_name || s.vehicle || 'Serviço')}${s.vehicle && s.contact_name ? ` · ${esc(s.vehicle)}` : ''}</div></div>
           <div class="right sub">${s.driver_name ? esc(s.driver_name) : 'sem motorista'}</div></a></li>`).join('')
       : '<li class="empty">Nenhum serviço agendado. Para agendar, abra o serviço e use 📅 Agendar.</li>'
   }</ul></div>`;
@@ -2530,12 +2535,12 @@ screens.pendentes = async (params = new URLSearchParams(location.hash.split('?')
   list.sort(sorters[order]);
   const late = list.filter((s) => s.overdue).length;
   const age = (d) => (d === 0 ? 'hoje' : d === 1 ? 'há 1 dia' : `há ${d} dias`);
-  const words = (s) => plain([state.me.role === 'dono' ? s.id : '', s.company_name, s.contact_name, s.contact_phone, s.vehicle, s.plate, s.vin, s.payer, s.driver_name].filter(Boolean).join(' '));
+  const words = (s) => plain([state.me.role === 'dono' ? s.codigo ?? s.id : '', s.company_name, s.contact_name, s.contact_phone, s.vehicle, s.plate, s.vin, s.payer, s.driver_name].filter(Boolean).join(' '));
   view.innerHTML = `${late ? `<div class="card alerts"><strong>⚠️ ${late === 1 ? '1 atrasado' : `${late} atrasados`}</strong><div class="sub">Abra o serviço e toque em <strong>Cobrar cliente</strong> para mandar a mensagem com o Zelle. Pagou só uma parte? Abra o serviço e mude o valor.</div></div>` : ''}
     ${list.length ? `<div class="card"><input type="search" id="busca" placeholder="🔎 Nome, empresa, celular, carro"><label for="ordem">Ordenar por</label><select id="ordem">${Object.entries(ORDERS).map(([k, v]) => `<option value="${k}"${k === order ? ' selected' : ''}>${v}</option>`).join('')}</select><div class="sub" id="soma"></div><div class="actions"><button type="button" class="secondary" id="pdf">📄 PDF da lista</button></div></div>` : ''}
     <div class="card"><ul class="list">${
     list.length
-      ? list.map((s) => `<li data-id="${s.id}" data-w="${esc(words(s))}" data-co="${s.company_id || ''}" class="nao-pago${s.overdue ? ' late' : ''}"><div class="row"><label class="pick">${s.open_cents ? `<input type="checkbox" value="${s.id}" data-open="${s.open_cents}">` : ''}</label><a href="#/servico/${s.id}" style="flex:1"><div><strong>${s.overdue ? '⚠️ ' : ''}${numTag(s)}${esc(s.company_name || s.contact_name || s.vehicle || 'Serviço')}</strong><div class="sub">${s.company_name && s.contact_name ? `${esc(s.contact_name)} · ` : ''}${s.vehicle && s.contact_name ? `${esc(s.vehicle)} · ` : ''}${when(s.completed_at || s.created_at)} · ${age(s.days)}</div></div>
+      ? list.map((s) => `<li data-id="${s.id}" data-w="${esc(words(s))}" data-co="${s.company_id || ''}" class="nao-pago${s.overdue ? ' late' : ''}"><div class="row"><label class="pick">${s.open_cents ? `<input type="checkbox" value="${s.id}" data-open="${s.open_cents}">` : ''}</label><a href="#/servico/${s.codigo ?? s.id}" style="flex:1"><div><strong>${s.overdue ? '⚠️ ' : ''}${numTag(s)}${esc(s.company_name || s.contact_name || s.vehicle || 'Serviço')}</strong><div class="sub">${s.company_name && s.contact_name ? `${esc(s.contact_name)} · ` : ''}${s.vehicle && s.contact_name ? `${esc(s.vehicle)} · ` : ''}${when(s.completed_at || s.created_at)} · ${age(s.days)}</div></div>
           <div class="right">${s.open_cents ? 'Cliente ' + money(s.open_cents) : ''}${s.to_receive_cents ? '<br>Seguradora ' + money(s.to_receive_cents) : ''}</div></a></div></li>`).join('')
       : '<li class="empty">Nada pendente 👍</li>'
   }</ul></div>
@@ -2770,7 +2775,7 @@ screens.relatorio = async (params) => {
         ? `<div class="rel-scroll"><table class="table rel-table rel-main"><thead><tr><th>Nº</th><th>Motorista</th><th>Cliente</th><th>Telefone</th><th>Veículo</th><th>Retirada → Entrega</th><th>Situação</th><th>Pagamento</th><th class="num">Valor</th></tr></thead>
           <tbody>${rep.services
             .map(
-              (s) => `<tr class="${s.price_cents === 0 ? 'rel-pago' : !s.price_cents ? '' : s.received_cents >= s.price_cents ? 'rel-pago' : 'rel-nao-pago'}"><td class="nowrap">#${s.id}</td><td>${esc(s.driver_name || '–')}</td>
+              (s) => `<tr class="${s.price_cents === 0 ? 'rel-pago' : !s.price_cents ? '' : s.received_cents >= s.price_cents ? 'rel-pago' : 'rel-nao-pago'}"><td class="nowrap">#${s.codigo ?? s.id}</td><td>${esc(s.driver_name || '–')}</td>
                 <td>${esc(s.contact_name || '')}</td><td class="nowrap">${s.contact_phone ? phoneFmt(s.contact_phone) : '–'}</td>
                 <td>${esc(s.vehicle || '')}${s.plate ? `<div class="sub">${esc(s.plate)}</div>` : ''}</td>
                 <td>${short(s.pickup)}${s.dropoff ? `<div class="sub">→ ${short(s.dropoff)}</div>` : ''}</td>
@@ -3376,7 +3381,7 @@ screens.cliente = async (params, id) => {
     ${st.groups
       .map(
         (g) => `<div class="card"><h2>👤 ${esc(g.requester)} <span class="sub">· ${money(g.due_cents)}</span></h2><ul class="list">${g.services
-          .map((s) => `<li><a href="#/servico/${s.id}"><div>#${s.id} ${esc(s.vehicle || '')}<div class="sub">${s.day.split('-').reverse().join('/')}${s.invoices.length ? ` · invoice ${s.invoices.join(', ')}` : ''}</div></div><div class="right">${s.due_cents ? money(s.due_cents) : '<span class="sub">pago ✅</span>'}</div></a></li>`)
+          .map((s) => `<li><a href="#/servico/${s.codigo ?? s.id}"><div>#${s.codigo ?? s.id} ${esc(s.vehicle || '')}<div class="sub">${s.day.split('-').reverse().join('/')}${s.invoices.length ? ` · invoice ${s.invoices.join(', ')}` : ''}</div></div><div class="right">${s.due_cents ? money(s.due_cents) : '<span class="sub">pago ✅</span>'}</div></a></li>`)
           .join('')}</ul></div>`
       )
       .join('')}
@@ -4412,7 +4417,7 @@ async function guidedPhotos(serviceId, kind, doneAngles = [], onlyAngle = null) 
 // (com carimbo). Não atrapalha quem está digitando, tirando foto ou com uma janela aberta.
 window.addEventListener('fotos-enviadas', (e) => {
   const [name, id] = location.hash.slice(2).split('?')[0].split('/');
-  if (name !== 'servico' || !e.detail.includes(Number(id))) return;
+  if (name !== 'servico' || !e.detail.includes(state.voiceService)) return;
   const busy = document.querySelector('.dialog-back, .scanner, .photo-view, .viewer') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
   if (busy) return;
   const y = scrollY;

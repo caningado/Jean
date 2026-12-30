@@ -141,17 +141,20 @@ const SHARE_DAYS = 60;
 const shareSig = (ctx, payload) => crypto.createHmac('sha256', ctx.config.secret).update(`fotos:${payload}`).digest('base64url').slice(0, 22);
 function shareToken(ctx, serviceId, ids) {
   const exp = Math.floor(Date.now() / 1000) + SHARE_DAYS * 86400;
-  const payload = `${serviceId}-${ids.join('_')}-${exp.toString(36)}`;
+  // O link vai para o cliente: leva o código do serviço, não o número de dentro.
+  const payload = `${ctx.data.services.code(serviceId)}-${ids.join('_')}-${exp.toString(36)}`;
   return `${payload}-${shareSig(ctx, payload)}`;
 }
 function readShareToken(ctx, token) {
-  const m = /^(\d+)-([\d_]+)-([0-9a-z]+)-([\w-]{22})$/.exec(String(token || ''));
+  const m = /^([0-9A-Z]+)-([\d_]+)-([0-9a-z]+)-([\w-]{22})$/.exec(String(token || ''));
   if (!m) return null;
   const payload = `${m[1]}-${m[2]}-${m[3]}`;
   const expected = Buffer.from(shareSig(ctx, payload));
   const given = Buffer.from(m[4]);
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
-  return { serviceId: Number(m[1]), ids: m[2].split('_').map(Number), expired: parseInt(m[3], 36) * 1000 <= Date.now() };
+  const serviceId = ctx.data.services.idOf(m[1]);
+  if (serviceId == null) return null;
+  return { serviceId, ids: m[2].split('_').map(Number), expired: parseInt(m[3], 36) * 1000 <= Date.now() };
 }
 function publicBase(ctx) {
   const env = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL;
@@ -464,7 +467,7 @@ const commands = [
 ];
 
 function findServiceFor(ctx, user, id) {
-  const service = ctx.data.services.get(Number(id));
+  const service = ctx.data.services.lookup(id);
   if (!service || (user.role !== 'dono' && service.driver_id !== user.id)) throw new HttpError(404, 'Serviço não encontrado.');
   return service;
 }
@@ -601,7 +604,7 @@ export default {
       )
       .all(from, to, ...(userId ? [userId] : []));
     const docFiles = docs.map((d) => {
-      const folder = clean(`Serviço ${d.service_id}${d.contact_name ? ' - ' + d.contact_name : ''}`);
+      const folder = clean(`Serviço ${ctx.data.services.code(d.service_id)}${d.contact_name ? ' - ' + d.contact_name : ''}`);
       const ext = path.extname(d.file);
       let name = `fotos/${folder}/gate pass${ext}`;
       for (let n = 2; used.has(name); n++) name = `fotos/${folder}/gate pass ${n}${ext}`;
@@ -609,7 +612,7 @@ export default {
       return { name, path: path.join(ctx.config.uploadsDir, d.file) };
     });
     return [...docFiles, ...rows.map((p) => {
-      const folder = clean(`Serviço ${p.service_id}${p.contact_name ? ' - ' + p.contact_name : ''}`);
+      const folder = clean(`Serviço ${ctx.data.services.code(p.service_id)}${p.contact_name ? ' - ' + p.contact_name : ''}`);
       const label = clean([p.origin === 'caixa' ? 'anexo' : KIND_FILE[p.kind] || p.kind, p.angle ? ANGLE_LABEL[p.angle] || p.angle : ''].filter(Boolean).join(' - '));
       const file = p.stamped_file || p.file; // no .zip vai a foto carimbada
       const ext = path.extname(file) || '.jpg';

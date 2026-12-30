@@ -2,7 +2,8 @@
 //
 // Como funciona, em palavras simples:
 // 1. O Claude se apresenta (/register) e pede para entrar (/authorize).
-// 2. Abre uma página do sistema pedindo o TELEFONE e o PIN do painel (só o dono/ADM pode conectar).
+// 2. Abre uma página do sistema pedindo o TELEFONE e o PIN do painel. Entra o dono/ADM (ferramentas de dono)
+//    ou o motorista (só as ferramentas de motorista e só os serviços dele, veja motorista.js).
 // 3. Com telefone e PIN certos, o sistema dá ao Claude um "crachá" (token) que vale 1 hora e um de renovação
 //    (60 dias). O Claude usa o crachá em cada pedido ao /mcp. Sem crachá válido, o /mcp responde 401.
 //    O Claude nunca recebe o PIN, só o crachá, que vence sozinho.
@@ -90,7 +91,12 @@ export function clientIp(req) {
   return fwd || req.socket?.remoteAddress || 'desconhecido';
 }
 
-// Os donos (ADM) ativos: só eles podem conectar o Claude, e são eles que recebem o aviso de trava.
+// Quem pode ligar o Claude: o dono (ADM) e os motoristas. Desativado ou com outro cargo, não.
+export function canConnect(user) {
+  return !!user && (user.role === 'dono' || user.role === 'motorista' || !!user.drives);
+}
+
+// Os donos (ADM) ativos: são eles que recebem o aviso de trava.
 export function owners(ctx) {
   return ctx.db.prepare("SELECT * FROM users WHERE role = 'dono' AND active = 1 ORDER BY id").all();
 }
@@ -240,7 +246,7 @@ export function createOAuthProvider(ctx, guard) {
         ctx.log(`MCP: telefone ou PIN errado no login do conector (endereço ${ip}).`);
         return page(401, { error: 'Telefone ou PIN errado.' });
       }
-      if (user.role !== 'dono') return page(403, { error: 'Só o dono (ADM) pode conectar o Claude ao sistema.' });
+      if (!canConnect(user)) return page(403, { error: 'Este usuário não pode conectar o Claude ao sistema.' });
       if (!client) return sendPage(res, 400, loginPage({ pendingId: '', disabled: 'Não achei o aplicativo. Volte ao Claude e tente conectar de novo.' }));
       guard.success(ip, phone);
       pending.delete(id);
@@ -289,8 +295,8 @@ export function createOAuthProvider(ctx, guard) {
     async verifyAccessToken(token) {
       const row = db.prepare("SELECT * FROM mcp_tokens WHERE token_hash = ? AND kind = 'access'").get(sha256(token));
       if (!row || row.revoked || row.expires_at < nowS()) throw new InvalidTokenError('Crachá inválido ou vencido.');
-      const user = db.prepare("SELECT * FROM users WHERE id = ? AND active = 1 AND role = 'dono'").get(row.user_id);
-      if (!user) throw new InvalidTokenError('Usuário desativado.');
+      const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(row.user_id);
+      if (!user || !canConnect(user)) throw new InvalidTokenError('Usuário desativado.');
       return {
         token,
         clientId: row.client_id,

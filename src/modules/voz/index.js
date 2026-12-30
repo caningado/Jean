@@ -228,7 +228,7 @@ const STATUS_WORDS = { pendente: 'pendente (ainda não começou)', aberto: 'em a
 
 export async function askAssistant(ctx, user, service, audio, mimeType, { question = '' } = {}, fetchImpl = fetch) {
   let contexto = service
-    ? `Serviço atual: #${service.id}, ${STATUS_WORDS[service.status] || service.status}${service.vehicle ? `, ${service.vehicle}` : ''}.`
+    ? `Serviço atual: #${ctx.data.services.code(service)}, ${STATUS_WORDS[service.status] || service.status}${service.vehicle ? `, ${service.vehicle}` : ''}.`
     : 'Ele não está com nenhum serviço aberto agora.';
   // Conversa do serviço novo: a resposta curta ("na Ribas", "um Civic 2015") é o campo perguntado.
   if (QUESTIONS[question]) {
@@ -259,7 +259,7 @@ export function assistantResult(ctx, user, service, a) {
     if (a.tela === 'ganhos') hash = user.role === 'dono' ? '#/comissao' : `#/motorista/${user.id}`;
     if (a.tela === 'servico_atual') {
       needService();
-      hash = `#/servico/${service.id}`;
+      hash = `#/servico/${ctx.data.services.code(service)}`;
     }
     const busca = String(a.busca || '').trim().slice(0, 60);
     if (a.tela === 'clientes' && busca) hash += `?q=${encodeURIComponent(busca)}`;
@@ -320,7 +320,7 @@ export function assistantResult(ctx, user, service, a) {
 }
 
 function findService(ctx, user, id) {
-  const service = ctx.data.services.get(Number(id));
+  const service = ctx.data.services.lookup(id);
   if (!ctx.api.servicos.canSee(user, service)) throw new HttpError(404, 'Serviço não encontrado.');
   return service;
 }

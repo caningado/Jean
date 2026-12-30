@@ -8,7 +8,7 @@ import { collectAlerts, servicesBlocked } from '../lib/daily.js';
 import { priceSuggestion } from './preco.js';
 import { routeMiles, routeLines } from '../lib/rotas.js';
 import { checkName, checkPhone, checkLocation, checkVehicle, checkPlate, checkMiles, checkServicePrice, FREE, isMapReference } from '../lib/validate.js';
-import { normalizePhone, parseMoney, formatMoney, simplify, HttpError, startOfDayIso, startOfWeekIso, startOfMonthIso, startOfYearIso, formatPhone, dayFormatter, weeksOfYear, monthsOfYear, addDays } from '../lib/util.js';
+import { normalizePhone, parseMoney, formatMoney, simplify, HttpError, startOfDayIso, startOfWeekIso, startOfMonthIso, startOfYearIso, formatPhone, dayFormatter, weeksOfYear, weekYear, monthsOfYear, addDays } from '../lib/util.js';
 import { speak, toWav, textoParaFala, MAX_FALA } from '../lib/tts.js';
 import { zonedMidnight } from '../modules/planilha/index.js';
 
@@ -175,7 +175,7 @@ function saveServiceChange(ctx, user, service, body, motivoRaw = '') {
     updated = data.services.get(service.id);
   }
   if (cancelling && user.role !== 'dono' && ctx.send) {
-    const text = `❌ ${user.name} cancelou o serviço #${service.id}${service.contact_name ? ` (${service.contact_name})` : ''}.${motivo ? `\nMotivo: ${motivo}` : ''}`;
+    const text = `❌ ${user.name} cancelou o serviço #${ctx.data.services.code(service)}${service.contact_name ? ` (${service.contact_name})` : ''}.${motivo ? `\nMotivo: ${motivo}` : ''}`;
     for (const o of db.prepare("SELECT phone FROM users WHERE active = 1 AND role = 'dono'").all()) ctx.send(o.phone, text).catch(() => {});
   }
   if (service.status === 'pendente' && updated.status === 'aberto' && updated.driver_id) {
@@ -740,16 +740,16 @@ const commands = [
       }
       const list = ctx.data.services.list({ status: 'pendente', limit: 50 }).filter((s) => !s.driver_id).slice(0, 20);
       if (!list.length) return 'Nenhum serviço na fila. 👍';
-      const lines = list.map((s) => `• *#${s.id}* ${s.contact_name || 'Sem cliente'} – ${String(s.pickup || '').replace(/https?:\/\/\S+/g, 'local no mapa')}${s.vehicle ? ` (${s.vehicle})` : ''}`);
+      const lines = list.map((s) => `• *#${ctx.data.services.code(s)}* ${s.contact_name || 'Sem cliente'} – ${String(s.pickup || '').replace(/https?:\/\/\S+/g, 'local no mapa')}${s.vehicle ? ` (${s.vehicle})` : ''}`);
       return [`⏳ *Fila* (${list.length})`, ...lines, '', 'Para escolher o motorista, abra o serviço no painel.'].join('\n');
     },
   },
   {
     names: ['abrir', 'voltar'],
     blockable: true, // fica suspenso se o motorista está devendo a milhagem
-    help: '*abrir 12* – voltar a mexer no serviço #12',
+    help: '*abrir 12* – voltar a mexer no serviço #12 (ou pelo código, ex.: *abrir K7M4QX*)',
     run({ ctx, user, args }) {
-      const id = Number(String(args[0] || '').replace('#', ''));
+      const id = String(args[0] || '').replace('#', '').trim();
       const service = id && ctx.data.services.byRef(user, id);
       if (!canSee(user, service)) return 'Não achei esse serviço.';
       try {
@@ -1163,7 +1163,10 @@ function routes(api, ctx) {
     const tz = ctx.config.timeZone;
     const dayOf = dayFormatter(tz);
     const today = dayOf();
-    const thisYear = Number(today.slice(0, 4));
+    // A semana é do ano da sexta dela: no fim de dezembro a semana aberta já pode ser a Semana 1 do ano que vem.
+    // Sem ano na pergunta, abre no ano em que está a semana (ou o mês) de hoje.
+    const yearOf = (day) => (req.query.tipo === 'mes' ? Number(day.slice(0, 4)) : weekYear(day));
+    const thisYear = yearOf(today);
     const ano = Number(req.query.ano) || thisYear;
     // Semanas e meses só têm serviço já feito: o não entregue fica só em Pendentes/Em andamento
     // (pedido do Caningado 27/11). Por isso "Todos" aqui conta igual a Entregues.
@@ -1194,7 +1197,7 @@ function routes(api, ctx) {
     }
     // Anos com serviço, do primeiro até este.
     const first = db.prepare('SELECT MIN(created_at) AS d FROM services').get().d;
-    const firstYear = Math.min(first ? Number(dayOf(first).slice(0, 4)) : thisYear, thisYear);
+    const firstYear = Math.min(first ? yearOf(dayOf(first)) : thisYear, thisYear);
     const anos = [];
     for (let y = thisYear; y >= firstYear; y--) anos.push(y);
     res.json({ ano, anos, hoje: today, periodos: totals.reverse() });
@@ -1375,7 +1378,7 @@ function routes(api, ctx) {
     const services = rows.map((s) => {
       const b = pag ? pag.balance(s) : { received_cents: 0, to_receive_cents: 0, open_cents: s.price_cents || 0 };
       const methods = pag ? methodsOf.all(s.id).map((p) => p.payer || pag.methods[p.method] || p.method) : [];
-      return { ...s, ...b, methods: [...new Set(methods)] };
+      return { ...s, codigo: data.services.code(s), ...b, methods: [...new Set(methods)] };
     });
     const sum = (list, key) => list.reduce((t, s) => t + (s[key] || 0), 0);
     const paidPart = (s) => Math.min(s.received_cents, s.price_cents || 0);
@@ -1487,7 +1490,8 @@ function exportSheets({ ctx, from, to, userId }) {
     .all(...params);
   const extra = ctx.loaded.flatMap((m) => m.exportColumns?.(ctx) || []);
   const columns = [
-    { header: 'Nº', width: 6, type: 'number', value: (s) => s.id },
+    // 2026 segue número na planilha; de 2027 em diante sai o código, nunca o número de dentro.
+    { header: 'Nº', width: 9, value: (s) => ctx.data.services.code(s) },
     { header: 'Data', width: 17, type: 'date', value: (s) => s.created_at },
     { header: 'Situação', width: 14, value: (s) => STATUS_LABEL[s.status] || s.status },
     { header: 'Motorista', width: 14, value: (s) => s.driver_name },

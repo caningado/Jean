@@ -112,6 +112,12 @@ export function weeksOfYear(year) {
   return weeks;
 }
 
+// Ano da semana em que cai o dia (o da sexta dela): 26/12/2026 já é da Semana 1 de 2027.
+export function weekYear(day) {
+  const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
+  return Number(addDays(day, (5 - dow + 7) % 7).slice(0, 4));
+}
+
 // Os 12 meses do ano: { n: 1..12, start: 'AAAA-MM-01', end: último dia }.
 export function monthsOfYear(year) {
   return Array.from({ length: 12 }, (_, i) => {

@@ -80,6 +80,13 @@ export function loadConfig(overrides = {}) {
       feePct: Number(env.SQUARE_TAXA) > 0 ? Number(env.SQUARE_TAXA) : 3.3,
       feeFixedCents: env.SQUARE_TAXA_FIXA != null && env.SQUARE_TAXA_FIXA !== '' ? Math.round(Number(env.SQUARE_TAXA_FIXA) * 100) : 30,
     },
+    // Código embaralhado do serviço (pedido do Jean 12/12): vale para os serviços criados a partir de
+    // SERVICO_CODIGO_DESDE (padrão 1º/1/2027, meia-noite em Orlando). SERVICO_CHAVE fixa a chave secreta;
+    // sem ela, o sistema cria uma sozinho e guarda no banco (vai junto no backup).
+    codigo: {
+      chave: env.SERVICO_CHAVE || '',
+      desde: env.SERVICO_CODIGO_DESDE && !Number.isNaN(Date.parse(env.SERVICO_CODIGO_DESDE)) ? new Date(env.SERVICO_CODIGO_DESDE).toISOString() : '2027-01-01T05:00:00.000Z',
+    },
     overdueDays: Number(env.COBRANCA_DIAS) > 0 ? Number(env.COBRANCA_DIAS) : 7,
     // Quantos serviços um motorista pode ter em andamento ao mesmo tempo (o resto fica na fila dele).
     maxActive: Number(env.MAX_EM_ANDAMENTO) > 0 ? Number(env.MAX_EM_ANDAMENTO) : 2,
